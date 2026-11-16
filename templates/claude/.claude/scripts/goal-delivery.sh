@@ -234,13 +234,19 @@ sys.exit(0 if ok else 1)
     body=$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].pr_body // empty' "$STATE_FILE")
   fi
   [ -n "$body" ] || {
-    goal_error pr_body "Provide --body-file with implementation summary, actual checks, and references" \
-      "Run: goal-git.sh pr draft then edit the Summary section and pass --body-file."
+    goal_error pr_body "Provide --body-file with a summary and detailed changes" \
+      "Run: goal-git.sh pr draft then rewrite the Summary and Changes sections and pass --body-file."
     return 1
   }
-  if printf '%s' "$body" | grep -Eq 'REWRITE_THIS_SUMMARY|TODO: rewrite summary|\(MAIN must rewrite'; then
-    goal_error pr_body "PR/MR body still contains the Summary placeholder" \
-      "Edit the body file Summary section (2-4 sentences of actual changes), then retry pr --body-file."
+  if printf '%s' "$body" | grep -Eq 'REWRITE_THIS_(SUMMARY|CHANGES)|TODO: rewrite summary|\(MAIN must rewrite'; then
+    goal_error pr_body "PR/MR body still contains a draft placeholder" \
+      "Rewrite the body file Summary and Changes sections with the actual changes, then retry pr --body-file."
+    return 1
+  fi
+  # The description covers the changes only; review and verification results stay in the harness.
+  if printf '%s' "$body" | grep -Eiq '^#{1,6}[[:space:]]*(code[[:space:]]+|visual[[:space:]]+)?(review|reviewer|verification|checks)([[:space:]]+(results?|findings|verdict|status))?[[:space:]]*:?[[:space:]]*$'; then
+    goal_error pr_body "PR/MR body contains a review or verification section" \
+      "Remove that section so the description lists only the changes, then retry pr --body-file."
     return 1
   fi
   state_mutate --argjson idx "$GOAL_IDX" --arg title "$title" --arg body "$body" \
@@ -265,7 +271,7 @@ cmd_pr_draft() {
       refresh_goal_idx || return
     fi
   fi
-  local wd branch base title body_file commits stats verify_json review_bits refs
+  local wd branch base title body_file commits stats refs
   wd=$(repo_dir "${GOAL_REPO:-.}") || return
   branch=$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].branch' "$STATE_FILE")
   base=$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].base_branch' "$STATE_FILE")
@@ -274,26 +280,18 @@ cmd_pr_draft() {
   body_file="$PROJECT_ROOT/$AGENT_CONFIG_DIR/pr-drafts/$(slugify "$branch").md"
   commits=$(git -C "$wd" log --oneline "origin/${base}..HEAD" 2>/dev/null | head -20 || true)
   stats=$(git -C "$wd" diff --stat "origin/${base}...HEAD" 2>/dev/null || true)
-  verify_json=$(jq -c --argjson idx "$GOAL_IDX" --arg repo "${GOAL_REPO:-.}" '
-    .[$idx].harness.context.verification_reports[$repo]
-    // .[$idx].harness.context.verification_report // null
-  ' "$STATE_FILE")
-  review_bits=$(jq -r --argjson idx "$GOAL_IDX" '
-    .[$idx].harness as $h |
-    "- REVIEW: \($h.gates.REVIEW.status // "NOT_RUN")\n" +
-    "- VISUAL: \($h.gates.VISUAL.status // "SKIPPED / NOT_RUN")"
-  ' "$STATE_FILE")
   refs=$(jq -r --argjson idx "$GOAL_IDX" '
     if .[$idx].issue.number then "Closes #\(.[$idx].issue.number)"
     elif .[$idx].source.type == "jira" then "Jira: \(.[$idx].source.reference // "")"
     elif .[$idx].source.type == "markdown" then "Markdown: \(.[$idx].source.reference // "")"
-    else "Source: \(.[$idx].source.type // "prompt")" end
+    else "" end
   ' "$STATE_FILE")
 
   {
     printf '## Summary\n\n'
     printf 'REWRITE_THIS_SUMMARY: Replace this paragraph with 2-4 sentences describing the actual changes.\n\n'
     printf '## Changes\n\n'
+    printf 'REWRITE_THIS_CHANGES: Replace this with a detailed list of what changed and why, grouped by area. Use the commits and diffstat below as source, then delete them. Do not add review or verification results.\n\n'
     if [ -n "$commits" ]; then
       printf '%s\n\n' "$commits"
     else
@@ -302,18 +300,9 @@ cmd_pr_draft() {
     if [ -n "$stats" ]; then
       printf '```\n%s\n```\n\n' "$stats"
     fi
-    printf '## Verification\n\n'
-    if [ "$verify_json" != "null" ]; then
-      printf '%s\n' "$verify_json" | jq -r '
-        "- overall: \(.overall // "?") @ \(.sha // "?")",
-        ((.results // [])[] | "- \(.name): \(.status) (\(.command))")
-      '
-      printf '\n'
-    else
-      printf '(no verification_report stored yet)\n\n'
+    if [ -n "$refs" ]; then
+      printf '## References\n\n%s\n' "$refs"
     fi
-    printf '## Review\n\n%s\n\n' "$review_bits"
-    printf '## References\n\n%s\n' "$refs"
   } > "$body_file"
 
   jq -n --arg title "$title" --arg body_file "$body_file" \

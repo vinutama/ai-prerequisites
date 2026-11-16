@@ -242,7 +242,7 @@ PYMOCK
     git init -q --bare "$dir/bin/origin.git"
     git remote add origin "$dir/bin/origin.git"
     git push -qu origin main
-    printf '%s\n' '## Summary' 'Implement the assigned group and verify its scoped changes.' '## Checks' 'Local Git fixture checks passed.' > "$dir/bin/body.md"
+    printf '%s\n' '## Summary' 'Implement the assigned group and verify its scoped changes.' '## Changes' 'Local Git fixture changes.' > "$dir/bin/body.md"
   )
 }
 
@@ -394,8 +394,8 @@ for gid in g1 g2; do
   G push >/dev/null
 done
 body1=$(mktemp); body2=$(mktemp)
-printf '%s\n' "## Summary" "" "Implements group g1 fixture changes." "" "## Changes" "" "- README update" "" "## Verification" "" "- fixture checks" "" "## References" "" "Markdown multi-PR fixture" > "$body1"
-printf '%s\n' "## Summary" "" "Implements group g2 fixture changes." "" "## Changes" "" "- README update" "" "## Verification" "" "- fixture checks" "" "## References" "" "Markdown multi-PR fixture" > "$body2"
+printf '%s\n' "## Summary" "" "Implements group g1 fixture changes." "" "## Changes" "" "- README update" "" "## References" "" "Markdown multi-PR fixture" > "$body1"
+printf '%s\n' "## Summary" "" "Implements group g2 fixture changes." "" "## Changes" "" "- README update" "" "## References" "" "Markdown multi-PR fixture" > "$body2"
 G groups pr g1 --title "feat(g1): deliver group fixture" --body-file "$body1" >/dev/null
 G groups persist >/dev/null 2>&1 || true
 G groups pr g2 --title "feat(g2): deliver group fixture" --body-file "$body2" >/dev/null

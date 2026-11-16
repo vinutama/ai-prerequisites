@@ -48,6 +48,7 @@ Commit → analyze → `verify run` → review/visual. Evidence is SHA-bound.
 `{"verdict":"LGTM","sha":"…"}`.
 
 `pr draft` then `pr --title <conventional ≤72> --body-file <edited>`.
+Description: summary and detailed changes only, never review or verification results.
 Title form: `feat(scope): subject` (subject not Capitalized). Empty diff stops delivery.
 
 ## Run until terminal

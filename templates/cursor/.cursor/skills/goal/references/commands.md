@@ -84,7 +84,8 @@ groups pr <id> --title "..." --body-file <path>
 
 Title must match `feat|fix|docs|refactor|perf|test|chore|build|ci(scope)?: subject`
 (subject does not start with uppercase). Body must not contain
-`REWRITE_THIS_SUMMARY`. Empty diff stops publication.
+`REWRITE_THIS_SUMMARY` or `REWRITE_THIS_CHANGES`, or a Review/Verification/Checks
+section: the description details the changes only. Empty diff stops publication.
 
 ## Reset
 

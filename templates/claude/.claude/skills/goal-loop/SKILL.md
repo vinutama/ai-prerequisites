@@ -21,7 +21,7 @@ intake snapshot → start → classify → plan? → research? → build
 Inline PR publication precedes Reviewer; local publication follows a clean
 harness with idempotent review initialization before Reviewer. PR metadata is
 mandatory: short descriptive single-line title ≤72 characters and body file
-preferably with 100–200 words on actual changes/checks/reference. Empty diff stops.
+preferably with 100–200 words detailing the actual changes, never review or verification results. Empty diff stops.
 
 `goal-git.sh` is the sole operational entry. `doctor --json`, `help`, and
 `context --json` provide diagnostics and concrete paths. Carry explicit

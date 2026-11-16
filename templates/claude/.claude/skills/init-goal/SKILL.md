@@ -164,8 +164,8 @@ MAIN commits implementation before ANALYSIS, formal verify, review, and
 visual checks; all evidence points to final committed clean HEAD. Workers
 return all milestones/tasks/findings for MAIN to record. PR commands require
 `--title <short-title> --body-file <path>` (also `groups pr <id>`), with a
-single-line title ≤72 characters and a concise description (usually 100–200 words) of actual
-changes/checks/reference; empty diff stops.
+single-line title ≤72 characters and a concise description (usually 100–200 words) of the actual
+changes only (no review or verification results); empty diff stops.
 
 Tell the user they can now run `/goal <objective>` or `/goal --issues [count]` to start a goal (when `goal_source` is `issues`, bare `/goal` uses configured URL and limit).
 If Figma was configured, remind them to launch Claude Code with secrets loaded:

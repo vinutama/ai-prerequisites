@@ -15,7 +15,7 @@ export GOAL_GROUP=<id>   # with all other selectors
 "$GOAL_GIT" groups start <id>    # typed branch + worktree; installs excludes
 "$GOAL_GIT" context --json
 # common loop: plan → build → commit → analyze → verify → review
-# Inline: push; pr draft --group <id>; edit Summary; groups pr <id> --title … --body-file …
+# Inline: push; pr draft --group <id>; rewrite Summary + Changes; groups pr <id> --title … --body-file …
 # Local: review init; harness done; then publish
 "$GOAL_GIT" groups merge <id>    # if auto_merge; else report ready
 ```

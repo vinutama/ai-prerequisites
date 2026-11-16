@@ -38,7 +38,7 @@ the task's staged work in its worktree, then from the goal checkout
 
 ## Review / visual
 
-- Inline: `push` + `pr draft` + edit Summary + `pr --title … --body-file …` before Reviewer
+- Inline: `push` + `pr draft` + rewrite Summary + Changes + `pr --title … --body-file …` before Reviewer
 - Local: `review init` (idempotent; list auto-inits) before Reviewer; publish after `harness done`
 - Reviewer JSON → `harness context put review_verdict -`
 - Visual when requirements say so; record with `harness visual add`
