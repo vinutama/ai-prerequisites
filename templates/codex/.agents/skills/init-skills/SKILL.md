@@ -19,6 +19,9 @@ part of this pack; it is installed separately in step 3 when the user opts in.
 
 ## Agent → skill map (source of truth)
 
+Lite installs (`.codex/goal-workflow.json` mode `lite`) have no `reviewer` or
+`visual-reviewer`; for a custom selection, offer only the installed roles.
+
 Each `.codex/agents/<role>.toml` lists the same skills in its `## Related skills` section.
 
 | Agent | Skills (agent-skills) |

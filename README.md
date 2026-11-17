@@ -248,6 +248,25 @@ Qoder has a **built-in** `/goal` for session goal tracking. This scaffolding
 uses **`/goal-arch`** for Goal Architecture Loop Engineering (avoids `/goal1`
 rename conflicts).
 
+### Lite or full workflow (Claude Code, Cursor, Codex)
+```bash
+./init.sh --claude --lite /path/to/your/project   # planner -> builder/builder-expert (+ researcher)
+./init.sh --codex --full /path/to/your/project    # default: adds reviewer + visual-reviewer
+```
+
+| Mode | Roles installed | Loop |
+|---|---|---|
+| `--full` (default) | planner, researcher, builder, builder-expert, reviewer, visual-reviewer | plan → build → verify → review (+ visual) → rework until clean → deliver |
+| `--lite` | planner, researcher, builder, builder-expert | plan → build → verify → `harness done` → deliver |
+
+The mode is recorded in `<.claude|.cursor|.codex>/goal-workflow.json` and reported
+by `goal-git.sh context --json` (`workflow_mode`). In lite, `harness init` marks
+REVIEW and VISUAL as SKIPPED (`workflow=lite`), `complexity classify` reports
+`reviewer_required: false`, and `harness spawn` refuses `reviewer`/`visual-reviewer`.
+Lite removes the reviewer agent files (and, on Codex, their `[agents.*]` tables in
+`config.toml`); `--full` restores them. Re-running `init.sh` (or `--reset`) without
+`--lite`/`--full` keeps the installed mode. OpenCode and Qoder ignore the flag.
+
 ### Multiple agents in one repo
 ```bash
 ./init.sh --cursor --claude /path/to/your/project
@@ -557,9 +576,9 @@ it proceeds normally. Requires `python3` for design-system generation.
 | `researcher` | On-demand research (Codex, Cursor, Claude) | — | `sonnet` | inherit | see `goal-models.json` (read-only) | — |
 | `builder` | Routine execution (CRUD, UI, refactors, config, tests) | `opencode-go/deepseek-v4-flash` | `sonnet` | inherit | see `goal-models.json` `$routing` | efficient |
 | `builder-expert` | Complex execution (escalation-only on Codex/Cursor) | `opencode-go/kimi-k2.7-code` | `opus` | inherit | see `goal-models.json` | performance |
-| `reviewer` | Code review + inline PR comments | `opencode-go/deepseek-v4-pro` | `opus` | inherit | see `goal-models.json` `$routing` | performance |
+| `reviewer` | Code review + inline PR comments (full only on Claude/Cursor/Codex) | `opencode-go/deepseek-v4-pro` | `opus` | inherit | see `goal-models.json` `$routing` | performance |
 | Workflow coordinator | Goal-loop manager | `orchestrator` | MAIN (`/goal`) | MAIN (`/goal`) | MAIN (`$goal`) | `orchestrator` |
-| `visual-reviewer` | UI/multimodal review + inline PR comments | `opencode-go/mimo-v2.5-pro` | `sonnet` | inherit | see `goal-models.json` + vision allowlist | inherit |
+| `visual-reviewer` | UI/multimodal review + inline PR comments (full only on Claude/Cursor/Codex) | `opencode-go/mimo-v2.5-pro` | `sonnet` | inherit | see `goal-models.json` + vision allowlist | inherit |
 
 Every agent operates in `/ponytail full` mode.
 

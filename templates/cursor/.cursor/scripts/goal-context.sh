@@ -258,11 +258,12 @@ cmd_context() {
   branch=$(git -C "$wd" branch --show-current)
   if [ -n "$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].branch // empty' "$STATE_FILE")" ]; then context_assert_branch "$wd" || return; fi
   jq -n --arg actual_branch "$branch" --arg root "$PROJECT_ROOT" --arg wd "$wd" --arg script "$script" \
-    --argjson idx "$GOAL_IDX" --slurpfile state "$STATE_FILE" \
+    --argjson idx "$GOAL_IDX" --slurpfile state "$STATE_FILE" --arg mode "$(workflow_mode)" \
     --arg group "${GOAL_GROUP:-}" --arg task "${GOAL_TASK:-}" --arg repo "${GOAL_REPO:-.}" '
     $state[0][$idx] as $g | {WORKFLOW_ROOT:$root,TARGET_WORKTREE:$wd,GOAL_GIT:$script,
       GOAL_ID:$g.id,GOAL_RUN_ID:$g.run_id,GOAL_ISSUE:$g.issue.number,GOAL_GROUP:$group,
-      GOAL_TASK:$task,GOAL_REPO:$repo,GOAL_ISSUE_REPO:$g.issue.repo,branch:$actual_branch,base_branch:$g.base_branch,source:$g.source}'
+      GOAL_TASK:$task,GOAL_REPO:$repo,GOAL_ISSUE_REPO:$g.issue.repo,branch:$actual_branch,base_branch:$g.base_branch,
+      workflow_mode:$mode,source:$g.source}'
 }
 
 # Shared exclude block so linked worktrees never see workflow runtime as dirty.

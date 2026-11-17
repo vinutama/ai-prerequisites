@@ -231,6 +231,12 @@ delegation_reserve() {
     err "QA was removed from the goal workflow"
     return 1
   fi
+  if ! workflow_role_allowed "$role"; then
+    goal_error workflow_lite \
+      "Workflow is lite: $role is not installed (lite runs Planner, Researcher, Builder, Builder Expert only)" \
+      "Skip review: after verify run PASS take harness status next_action (harness done). To add reviewers reinstall with init.sh --full"
+    return 1
+  fi
   shift 3
   if [ $# -gt 0 ]; then
     [ $# -eq 2 ] && [ "$1" = --task ] && [ -n "$2" ] || { err 'Expected --task tN'; return 1; }

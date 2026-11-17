@@ -67,6 +67,14 @@ record the result, then `harness status` and take its `next_action`. Resume with
 `harness reap` then `harness status`. Helper errors carry a `corrective_action`;
 stop only for authentication/permission errors or a missing delegation capability.
 
+## Workflow mode
+
+`init.sh --lite` installs Planner, Researcher, Builder, and Builder Expert only:
+verify PASS goes straight to `harness done` and delivery (REVIEW/VISUAL SKIPPED).
+`init.sh --full` (default) adds Reviewer and Visual Reviewer and the review loop.
+The mode is in `.codex/goal-workflow.json` and `context --json` (`workflow_mode`).
+Re-running `init.sh` without a flag keeps it.
+
 ## Roles
 
 | Role | Responsibility |

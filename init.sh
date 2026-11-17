@@ -18,8 +18,8 @@ ALL_AGENTS=(opencode cursor claude codex qoder)
 
 usage() {
   cat <<EOF
-Usage: init.sh --opencode|--cursor|--claude|--codex|--qoder|--all [--clean] <target-project-path>
-       init.sh --reset --cursor|--codex|--claude [--force] <target-project-path>
+Usage: init.sh --opencode|--cursor|--claude|--codex|--qoder|--all [--lite|--full] [--clean] <target-project-path>
+       init.sh --reset --cursor|--codex|--claude [--lite|--full] [--force] <target-project-path>
 
 Scaffold Goal Architecture Loop Engineering into an existing project.
 A target flag is required.
@@ -35,9 +35,17 @@ A target flag is required.
                its scripts. Keeps that platform's config and the other platforms.
   --force      With --reset, discard uncommitted worktree changes
 
+Workflow mode (Claude, Cursor, Codex):
+  --full       Planner -> Builder/Builder Expert (+ Researcher) -> Reviewer
+               (+ Visual Reviewer). Default for a new install.
+  --lite       Planner -> Builder/Builder Expert (+ Researcher). No Reviewer or
+               Visual Reviewer: verify PASS goes straight to harness done/delivery.
+  Re-running init without --lite/--full keeps the mode already installed.
+
 Examples:
   ./init.sh --opencode /path/to/project
   ./init.sh --cursor --claude /path/to/project
+  ./init.sh --claude --lite /path/to/project
   ./init.sh --all /path/to/parent
   ./init.sh --clean --cursor /path/to/project
   ./init.sh --reset --cursor /path/to/project
@@ -53,6 +61,7 @@ RESET_MODE=false
 RESET_FORCE=false
 TARGET_PATH=""
 WROTE_AGENTS_MD=false
+WORKFLOW_MODE=""   # lite | full | empty (keep installed mode, else full)
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -66,6 +75,14 @@ parse_args() {
       --clean)    CLEAN_MODE=true ;;
       --reset)    RESET_MODE=true ;;
       --force)    RESET_FORCE=true ;;
+      --lite|--full)
+        local mode="${1#--}"
+        if [ -n "$WORKFLOW_MODE" ] && [ "$WORKFLOW_MODE" != "$mode" ]; then
+          err "--lite and --full cannot be combined"
+          exit 1
+        fi
+        WORKFLOW_MODE="$mode"
+        ;;
       -h|--help)  usage ;;
       --*)        err "Unknown flag: $1"; usage ;;
       *)
@@ -104,6 +121,16 @@ parse_args() {
   if [ "$RESET_MODE" = true ] && [ "$CLEAN_MODE" = true ]; then
     err "--reset cannot be combined with --clean"
     exit 1
+  fi
+  if [ -n "$WORKFLOW_MODE" ] && [ "$CLEAN_MODE" = true ]; then
+    err "--$WORKFLOW_MODE cannot be combined with --clean"
+    exit 1
+  fi
+  if [ -n "$WORKFLOW_MODE" ]; then
+    local t
+    for t in "${TARGETS[@]}"; do
+      supports_workflow_mode "$t" || warn "--$WORKFLOW_MODE applies to cursor, claude and codex only; $t keeps its full workflow"
+    done
   fi
   if [ "$RESET_FORCE" = true ] && [ "$RESET_MODE" != true ]; then
     err "--force requires --reset"
@@ -144,6 +171,77 @@ agent_run_hint() {
   esac
 }
 
+# --- workflow mode (lite | full) ---
+
+supports_workflow_mode() {
+  case "$1" in cursor|claude|codex) return 0 ;; *) return 1 ;; esac
+}
+
+# Roles a lite install leaves out.
+LITE_EXCLUDED_ROLES=(reviewer visual-reviewer)
+
+workflow_file() {
+  echo "$1/$(agent_dir "$2")/goal-workflow.json"
+}
+
+# Mode recorded in an existing install (full when missing or unreadable).
+installed_workflow_mode() {
+  local file
+  file="$(workflow_file "$1" "$2")"
+  if [ -f "$file" ] && grep -Eq '"mode"[[:space:]]*:[[:space:]]*"lite"' "$file"; then
+    echo lite
+  else
+    echo full
+  fi
+}
+
+# True when the installed workflow mode leaves this role out.
+workflow_skips_role() {
+  local dest="$1" name="$2" role="$3" excluded
+  supports_workflow_mode "$name" || return 1
+  [ "$(installed_workflow_mode "$dest" "$name")" = lite ] || return 1
+  for excluded in "${LITE_EXCLUDED_ROLES[@]}"; do
+    [ "$role" = "$excluded" ] && return 0
+  done
+  return 1
+}
+
+# Remove [agents.<role>] tables from a Codex config.toml.
+strip_codex_agent_sections() {
+  local config="$1"; shift
+  [ -f "$config" ] || return 0
+  local roles=" $* "
+  awk -v roles="$roles" '
+    /^\[/ {
+      skip = 0
+      if (match($0, /^\[agents\.[A-Za-z0-9_-]+\]/)) {
+        role = substr($0, 9, RLENGTH - 9)
+        if (index(roles, " " role " ")) { skip = 1; next }
+      }
+    }
+    /^#/ { skip = 0 }
+    !skip { print }
+  ' "$config" > "$config.tmp" && mv "$config.tmp" "$config"
+}
+
+# Record the mode and, for lite, drop the review roles the template just copied.
+# Full needs no cleanup: cp -R has already restored every role.
+apply_workflow_mode() {
+  local name="$1" dest="$2" mode="$3" dir role
+  supports_workflow_mode "$name" || return 0
+  dir="$(agent_dir "$name")"
+  printf '{\n  "mode": "%s"\n}\n' "$mode" > "$(workflow_file "$dest" "$name")"
+  if [ "$mode" = lite ]; then
+    for role in "${LITE_EXCLUDED_ROLES[@]}"; do
+      rm -f "$dest/$dir/agents/$role.md" "$dest/$dir/agents/$role.toml"
+    done
+    if [ "$name" = codex ]; then
+      strip_codex_agent_sections "$dest/$dir/config.toml" "${LITE_EXCLUDED_ROLES[@]}"
+    fi
+  fi
+  log "Workflow mode for $name: $mode"
+}
+
 # --- copy / install ---
 
 write_root_doc() {
@@ -181,6 +279,12 @@ install_target() {
 
   log "Installing $name into: $dest"
 
+  # Resolve before cp: an explicit flag wins, otherwise keep the installed mode.
+  local mode="$WORKFLOW_MODE"
+  if [ -z "$mode" ]; then
+    mode="$(installed_workflow_mode "$dest" "$name")"
+  fi
+
   # Keep the project's own .claude/settings.json; the template adds hooks/permissions.
   local prev_settings=""
   if [ "$name" = claude ] && [ -f "$dest/.claude/settings.json" ]; then
@@ -207,6 +311,8 @@ install_target() {
     mkdir -p "$dest/.agents/skills"
     cp -R "$tree/.agents/skills/." "$dest/.agents/skills/"
   fi
+
+  apply_workflow_mode "$name" "$dest" "$mode"
 
   write_root_doc "$tree/$root_doc" "$dest/$root_doc" "$name"
 
@@ -650,6 +756,7 @@ sync_agent_models() {
       [ -n "$model" ] || continue
       local agent_file="$agents_dir/$agent_name.md"
       if [ ! -f "$agent_file" ]; then
+        workflow_skips_role "$dest" "$name" "$agent_name" && continue
         warn "Agent file not found for $agent_name: $agent_file"
         continue
       fi
@@ -661,6 +768,7 @@ sync_agent_models() {
       [ -n "$agent_name" ] || continue
       local agent_file="$agents_dir/$agent_name.toml"
       if [ ! -f "$agent_file" ]; then
+        workflow_skips_role "$dest" "$name" "$agent_name" && continue
         warn "Agent file not found for $agent_name: $agent_file"
         continue
       fi
@@ -680,6 +788,7 @@ sync_agent_models() {
       [ -n "$agent_name" ] || continue
       local agent_file="$agents_dir/$agent_name.md"
       if [ ! -f "$agent_file" ]; then
+        workflow_skips_role "$dest" "$name" "$agent_name" && continue
         warn "Agent file not found for $agent_name: $agent_file"
         continue
       fi
@@ -702,6 +811,7 @@ sync_agent_models() {
       [ -n "$agent_name" ] || continue
       local agent_file="$agents_dir/$agent_name.md"
       if [ ! -f "$agent_file" ]; then
+        workflow_skips_role "$dest" "$name" "$agent_name" && continue
         warn "Agent file not found for $agent_name: $agent_file"
         continue
       fi
@@ -1075,11 +1185,15 @@ auto_detect_and_cleanup() {
 print_tree() {
   local dest="$1"
   local name="$2"
-  local dir
+  local dir mode="" roles="6 specialized"
   dir="$(agent_dir "$name")"
+  if supports_workflow_mode "$name"; then
+    mode="$(installed_workflow_mode "$dest" "$name")"
+    [ "$mode" = full ] || roles="4 specialized (lite)"
+  fi
 
   echo ""
-  echo "─── $name  $dest"
+  echo "─── $name  $dest${mode:+  [workflow: $mode]}"
   case "$name" in
     opencode)
       echo "├── state.json          (gitignored, created at runtime)"
@@ -1096,7 +1210,7 @@ print_tree() {
       echo "├── state.json          (gitignored, created at runtime; includes harness)"
       echo "├── AGENTS.md           (gitignored)"
       echo "└── .cursor/            (gitignored)"
-      echo "    ├── agents/         (6 specialized workers; MAIN coordinates)"
+      echo "    ├── agents/         ($roles workers; MAIN coordinates)"
       echo "    ├── hooks.json      (stop hook → harness stop-check)"
       echo "    ├── skills/         (/goal, /init-goal, /init-skills, /create-issues, goal-loop)"
       echo "    ├── scripts/        (shared harness modules with Codex: goal-git.sh, goal-context.sh,"
@@ -1109,7 +1223,7 @@ print_tree() {
       echo "├── CLAUDE.md           (gitignored)"
       echo "├── .mcp.json           (Figma MCP, created by /init-goal)"
       echo "└── .claude/            (gitignored)"
-      echo "    ├── agents/         (6 specialized workers, Markdown; MAIN coordinates)"
+      echo "    ├── agents/         ($roles workers, Markdown; MAIN coordinates)"
       echo "    ├── skills/         (/goal, /init-goal, /init-skills, /create-issues, goal-loop)"
       echo "    ├── scripts/        (shared harness modules with Codex/Cursor: goal-git.sh, goal-context.sh,"
       echo "    │                    goal-delegation.sh, goal-delivery.sh, goal-evidence.sh,"
@@ -1122,7 +1236,7 @@ print_tree() {
       echo "├── AGENTS.md           (gitignored)"
       echo "├── .agents/skills/     (\$goal, \$init-goal, \$init-skills, \$create-issues, goal-loop; gitignored)"
       echo "└── .codex/             (gitignored)"
-      echo "    ├── agents/         (6 specialized agents, TOML)"
+      echo "    ├── agents/         ($roles agents, TOML)"
       echo "    ├── scripts/        (goal-git.sh harness/verify/route, run-codex.sh)"
       echo "    ├── hooks.json      (SubagentStart/Stop + Stop hooks → harness)"
       echo "    ├── config.toml     (agents + hooks + multi_agent_v2, Figma MCP)"

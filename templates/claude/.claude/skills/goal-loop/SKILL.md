@@ -46,6 +46,11 @@ returns, record it and take `harness status` `next_action`. Resume with
 `harness reap` then `harness status`. Rework: `harness retry rework`, `harness
 phase REWORK`, `BUILDING`; recover tasks with `task retry|cancel`.
 
+Workflow mode comes from `init.sh --lite|--full` (`.claude/goal-workflow.json`,
+`context --json` `workflow_mode`). Lite drops Reviewer and Visual Reviewer: plan →
+build → commit → analyze → verify → `harness done` → delivery, with REVIEW and
+VISUAL SKIPPED. Full keeps the review loop below.
+
 IMPLEMENTATION/ANALYSIS/VERIFICATION are always required. PLAN/REVIEW are
 required except TRIVIAL; VISUAL follows harness requirements. Only `verify run`
 passes VERIFICATION. MAIN records returned Reviewer LGTM as

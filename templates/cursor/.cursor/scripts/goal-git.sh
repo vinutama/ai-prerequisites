@@ -20,6 +20,7 @@ STATE_FILE="$PROJECT_ROOT/state.json"
 STATE_LOCK_DIR="$PROJECT_ROOT/$AGENT_CONFIG_DIR/.state.lock"
 PROGRESS_LOG="$PROJECT_ROOT/$AGENT_CONFIG_DIR/goal-progress.log"
 CONFIG_FILE="$PROJECT_ROOT/$AGENT_CONFIG_DIR/goal-config.json"
+WORKFLOW_FILE="$PROJECT_ROOT/$AGENT_CONFIG_DIR/goal-workflow.json"
 FIGMA_ENV_FILE="$PROJECT_ROOT/$AGENT_CONFIG_DIR/figma.env"
 MCP_JSON="$PROJECT_ROOT/$AGENT_CONFIG_DIR/mcp.json"
 # Claude Code reads project MCP servers from the project-root .mcp.json.
@@ -216,6 +217,26 @@ config_read() {
   if [ -f "$CONFIG_FILE" ]; then
     jq -r --arg f "$field" '.[$f] // empty' "$CONFIG_FILE" 2>/dev/null || true
   fi
+}
+
+# Install-time workflow mode written by init.sh --lite|--full (missing file = full).
+# lite: Planner -> Builder/Builder Expert (+ Researcher); no Reviewer or Visual Reviewer.
+workflow_mode() {
+  local mode=""
+  if [ -f "$WORKFLOW_FILE" ]; then
+    mode="$(jq -r '.mode // empty' "$WORKFLOW_FILE" 2>/dev/null || true)"
+  fi
+  case "$mode" in
+    lite) echo lite ;;
+    *) echo full ;;
+  esac
+}
+
+workflow_role_allowed() {
+  case "$1" in
+    reviewer|visual-reviewer) [ "$(workflow_mode)" != lite ] ;;
+    *) return 0 ;;
+  esac
 }
 
 get_repos() {
@@ -2314,6 +2335,12 @@ cmd_complexity_classify() {
     reason_list+=("many_files")
   fi
 
+  local mode
+  mode="$(workflow_mode)"
+  if [ "$mode" = lite ]; then
+    reviewer_required=false
+  fi
+
   local reasons_json
   if [ ${#reason_list[@]} -eq 0 ]; then
     reasons_json='[]'
@@ -2326,10 +2353,12 @@ cmd_complexity_classify() {
     --argjson planner "$planner_required" \
     --argjson reviewer "$reviewer_required" \
     --argjson reasons "$reasons_json" \
+    --arg mode "$mode" \
     '{
       complexity: $complexity,
       planner_required: $planner,
       reviewer_required: $reviewer,
+      workflow_mode: $mode,
       reasons: $reasons,
       baseline: true
     }'
@@ -2656,6 +2685,19 @@ cmd_harness_init() {
     esac
   fi
 
+  # Lite workflow: no Reviewer or Visual Reviewer, whatever the route or complexity.
+  local mode skip_reason
+  mode="$(workflow_mode)"
+  if [ "$mode" = lite ]; then
+    if [ "$reviewer_flag" = true ] || [ "$visual_flag" = true ]; then
+      err "harness init: workflow is lite (no reviewer/visual-reviewer). Drop --reviewer-required/--visual true, or reinstall with init.sh --full."
+      exit 1
+    fi
+    reviewer_req=false
+    visual_req=false
+    req_source="workflow-lite"
+  fi
+
   local max_rework max_escalations max_verify_retries
   max_rework="$(config_read max_rework)"; max_rework="${max_rework:-3}"
   max_escalations="$(config_read max_escalations)"; max_escalations="${max_escalations:-2}"
@@ -2749,19 +2791,24 @@ cmd_harness_init() {
       events: $prev_events
     }')"
 
+  harness="$(echo "$harness" | jq --arg mode "$mode" '.workflow_mode = $mode')"
   if [ "$visual_req" = false ]; then
-    harness="$(echo "$harness" | jq '.gates.VISUAL = {status:"SKIPPED",reason:"requirements.visual=false"}')"
+    skip_reason="requirements.visual=false"
+    [ "$mode" != lite ] || skip_reason="workflow=lite"
+    harness="$(echo "$harness" | jq --arg r "$skip_reason" '.gates.VISUAL = {status:"SKIPPED",reason:$r}')"
   fi
   if [ "$planner_req" = false ]; then
     harness="$(echo "$harness" | jq --arg c "$complexity" '.gates.PLAN = {status:"SKIPPED",reason:("complexity="+$c)}')"
   fi
   if [ "$reviewer_req" = false ]; then
-    harness="$(echo "$harness" | jq --arg c "$complexity" '.gates.REVIEW = {status:"SKIPPED",reason:("complexity="+$c)}')"
+    skip_reason="complexity=$complexity"
+    [ "$mode" != lite ] || skip_reason="workflow=lite"
+    harness="$(echo "$harness" | jq --arg r "$skip_reason" '.gates.REVIEW = {status:"SKIPPED",reason:$r}')"
   fi
 
   harness_put "$harness"
-  harness_event "harness" "init" "route=$route complexity=$complexity visual=$visual_req planner=$planner_req reviewer=$reviewer_req"
-  log "Harness initialized (route=$route, complexity=$complexity, visual=$visual_req, phase=PLANNED)"
+  harness_event "harness" "init" "workflow=$mode route=$route complexity=$complexity visual=$visual_req planner=$planner_req reviewer=$reviewer_req"
+  log "Harness initialized (workflow=$mode, route=$route, complexity=$complexity, visual=$visual_req, reviewer=$reviewer_req, phase=PLANNED)"
   harness_get
 }
 

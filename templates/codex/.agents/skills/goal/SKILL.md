@@ -41,6 +41,18 @@ unfinished it blocks the stop and returns the `next_action`. It allows the stop
 after a saved blocker, `harness done`, a forge auth error, or three blocks in a
 row without any state change.
 
+## Workflow mode
+
+`context --json` reports `workflow_mode` (installed by `init.sh --lite|--full`,
+recorded in `.codex/goal-workflow.json`).
+
+- `full`: Planner → Builder / Builder Expert (+ Researcher) → Reviewer (+ Visual Reviewer).
+- `lite`: Planner → Builder / Builder Expert (+ Researcher) only. Reviewer and
+  Visual Reviewer are not installed and `harness spawn` refuses them. `harness init`
+  marks REVIEW and VISUAL as SKIPPED, so after `verify run` PASS go straight to
+  `harness done` and delivery (`pr draft` + `pr --title … --body-file …`). Do not
+  pass `--reviewer-required true` or `--visual true`.
+
 ## Dispatch
 
 Parse text after `$goal` before mutations.

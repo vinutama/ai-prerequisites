@@ -75,6 +75,14 @@ Commit → analyze → `verify run` → review/visual. Evidence is SHA-bound.
 Description: summary and detailed changes only, never review or verification results.
 Title form: `feat(scope): subject` (subject not Capitalized). Empty diff stops delivery.
 
+## Workflow mode
+
+`init.sh --lite` installs Planner, Researcher, Builder, and Builder Expert only:
+verify PASS goes straight to `harness done` and delivery (REVIEW/VISUAL SKIPPED).
+`init.sh --full` (default) adds Reviewer and Visual Reviewer and the review loop.
+The mode is in `.claude/goal-workflow.json` and `context --json` (`workflow_mode`).
+Re-running `init.sh` without a flag keeps it.
+
 ## Roles
 
 | Role | Responsibility |
