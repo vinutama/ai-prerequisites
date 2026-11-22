@@ -3284,7 +3284,7 @@ harness_next_action_jq() {
           if ($pending | length) > 0 then
             "Launch " + (if $h.phase == "ESCALATED" then "builder-expert" else ($pending[0].role // "builder") end) + " for task " + $pending[0].id + ": harness brief <role> --task " + $pending[0].id + "; harness spawn <role> <model> <effort> --task " + $pending[0].id + "; launch; spawn-confirm."
           elif ($running | length) > 0 then
-            "Wait for running worker(s) " + ($running | map(.id) | join(", ")) + "; when each returns: spawn-finish <agent-id> completed --closed, then harness task set <id> DONE (or harness task retry <id> / reap if the agent is gone)."
+            "Running worker(s) " + ($running | map(.id) | join(", ")) + ". Do not poll or sleep: end the turn or do other work; the worker's completion notification resumes you. When each returns: spawn-finish <agent-id> completed --closed, then harness task set <id> DONE (or harness task retry <id> / reap if the agent is gone)."
           elif ($broken | length) > 0 then
             "Task " + ($broken[0].id) + " is " + $broken[0].state + ": harness task retry " + $broken[0].id + ", harness task cancel " + $broken[0].id + ", or escalate (harness phase ESCALATED + builder-expert)."
           elif ($tasks | length) == 0 then "Register implementation tasks: harness task add builder <title>."
@@ -3513,6 +3513,27 @@ cmd_harness_hook() {
   fi
   GOAL_IDX="$hook_idx"
 
+  # A worker launched for a delivery group logs to that group, so per-group
+  # progress and status see its completion. The confirmed reservation names it.
+  local hook_group=""
+  if [ -z "${GOAL_GROUP:-}" ] && [ -n "$agent_id" ]; then
+    hook_group="$(jq -r --argjson idx "$hook_idx" --arg a "$agent_id" \
+      '[.[$idx].spawn_reservations[]? | select(.agent_id == $a) | .group_id // empty] | last // empty' \
+      "$STATE_FILE" 2>/dev/null || true)"
+  fi
+  if [ -n "$hook_group" ]; then
+    local hook_view
+    hook_view="$(mktemp)"
+    GOAL_ID="$(jq -r --argjson idx "$hook_idx" '.[$idx].id' "$STATE_FILE")"
+    GOAL_GROUP="$hook_group" SHARED_STATE_FILE="$STATE_FILE"
+    if context_project_group "$STATE_FILE" "$hook_view" 2>/dev/null; then
+      GROUP_STATE_VIEW="$hook_view" STATE_FILE="$hook_view"
+      trap 'rm -f "$GROUP_STATE_VIEW"' EXIT
+    else
+      rm -f "$hook_view"; GOAL_GROUP="" STATE_FILE="$SHARED_STATE_FILE"
+    fi
+  fi
+
   case "$hook_event" in
     SubagentStart)
       harness_event "$agent_type" "started" "${agent_id:+id=$agent_id}"
@@ -3566,6 +3587,8 @@ harness_stop_check_eval() (
     | ($events | map(select(.event != "started" and .event != "completed" and .event != "hook")) | last) as $last
     | (($events | last | .at // "" | epoch) // 0) as $at
     | if $h.phase == "DONE" then {block:false, why:"done"}
+      elif any(($g.spawn_reservations // [])[]; .state == "confirmed" and .agent_id != null)
+        then {block:false, why:"workers_running"}
       elif $last.event == "blocker" then {block:false, why:"blocker"}
       elif $h.phase == "FAILED" and $h.blocker != null then {block:false, why:"failed_blocker"}
       elif $at == 0 or ($now - $at) > ($window * 60) then {block:false, why:"inactive"}

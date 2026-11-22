@@ -41,6 +41,10 @@ models → harness spawn → harness brief → Agent({
 }) → spawn-confirm <reservation> <agentId> → (Agent returns) → spawn-finish --closed
 ```
 
+Agents run in the background: after `spawn-confirm`, never poll (sleep loops,
+`harness progress`). End the turn or do independent work; the completion
+notification resumes MAIN. The Stop hook allows stopping while a worker is live.
+
 Missing Agent capability is a saved blocker — never implement in MAIN.
 Never fall back to web/browser/raw `gh`/`glab` for forge ops. `issues list` only.
 Roles with read-only duties (Planner, Researcher, Reviewer, Visual Reviewer) have

@@ -18,6 +18,9 @@ Markdown drafts are not accepted plans. Planner must emit routing, tasks,
 
 1. Dependency order. Independent file sets → `worktree add tN` (namespaced path).
 2. Per task: `harness task add builder <title>` → SPAWNING → `models` → `spawn` → `brief` → Agent → confirm → RUNNING
+   Agents run in the background. After confirming, never poll with sleep loops or
+   `harness progress`: end the turn (the Stop hook allows it while a confirmed
+   worker is live) or do independent work. The completion notification resumes MAIN.
 3. Builder stages only; MAIN records DONE/BLOCKED/FAILED
 4. Expert only after Builder attempt + real `verify run` FAIL (or serious architectural review defect)
 

@@ -154,7 +154,23 @@ else
   [ ! -e "$STATE" ] || die "hook must not create state"
   pass "harness hook records start/stop on this platform's goal without selectors"
 
+  # A delivery-group worker's completion lands in that group's harness.
+  fresh
+  mutate '.[0].delivery_groups = [{id:"g1",branch:"g1",harness:{phase:"BUILDING",events:[]}}]
+    | .[0].spawn_reservations = [{id:"r1",state:"confirmed",agent_id:"agent-g1",group_id:"g1",role:"builder"}]'
+  echo '{"hook_event_name":"SubagentStop","agent_type":"builder","agent_id":"agent-g1","last_assistant_message":"g1 done"}' | "$G" harness hook >/dev/null
+  jq -e '[.[0].delivery_groups[0].harness.events[] | select(.agent == "builder") | .event] == ["completed"]' "$STATE" >/dev/null \
+    || die "group worker completion must be recorded on its delivery group"
+  pass "harness hook attributes a group worker's events to its delivery group"
 fi
+
+# --- a live background worker lets MAIN end its turn instead of polling ---------------------------------
+fresh
+mutate '.[0].spawn_reservations = [{id:"r1",state:"confirmed",agent_id:"agent-1",role:"builder"}]'
+expect_allow "confirmed live worker allows the stop"
+mutate '.[0].spawn_reservations[0].state = "completed"'
+expect_block "returned but unrecorded worker must still block"
+pass "stop-check allows waiting on live workers only"
 
 # --- launch line in worker briefs ----------------------------------------------------------------------
 fresh
