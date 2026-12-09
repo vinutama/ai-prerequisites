@@ -371,7 +371,7 @@ source_snapshot() {
       select(type == "object" and .type == $type and (.title | type) == "string" and
         (.body | type) == "string" and (.reference | type) == "string")
       | .acceptance_criteria //= (.acceptance // [])
-      | select(.title != "" and ($type != "jira" or (.body != "" and .reference != "")))
+      | select(.title != "" and (($type != "jira" and $type != "linear") or (.body != "" and .reference != "")))
     ' "$file" || { goal_error source "Invalid source snapshot; require type,title,body,reference"; return 1; }
   elif [ "$type" = markdown ]; then
     [ -f "$reference" ] || { goal_error source "Markdown source is missing: $reference"; return 1; }
@@ -379,6 +379,8 @@ source_snapshot() {
       '{type:$type,title:$title,body:$body,reference:$ref,acceptance_criteria:[]}'
   elif [ "$type" = jira ]; then
     goal_error source "Jira requires the fetched ticket as --source-file; discover Atlassian MCP tools first"
+  elif [ "$type" = linear ]; then
+    goal_error source "Linear requires the fetched issue as --source-file; discover Linear MCP tools first"
   else
     jq -n --arg type "$type" --arg title "$title" --arg body "$body" --arg ref "$reference" \
       '{type:$type,title:$title,body:$body,reference:$ref,acceptance_criteria:[]}'

@@ -3,7 +3,7 @@ name: init-goal
 description: >-
   Initialize goal configuration for this project. Asks about goal source,
   target branch, git platform, concurrency, optional Figma design lookup,
-  and auto-merge. Usage: /init-goal
+  auto-merge, and optional Claude in Chrome browser. Usage: /init-goal
 disable-model-invocation: true
 ---
 
@@ -27,6 +27,7 @@ This command configures the goal workflow for this project. Ask the user the fol
 
 1. **Goal source** — Where will goals come from?
    - `jira` — Jira ticket key passed as argument (e.g. `/goal PROJ-123`)
+   - `linear` — Linear issue identifier or URL passed as argument (e.g. `/goal ENG-123`)
    - `markdown` — Path to a `.md` file passed as argument (e.g. `/goal docs/feature.md`)
    - `prompt` — Free-text objective passed as argument (e.g. `/goal Add health check endpoint`)
    - `issues` — Open issues from a GitHub/GitLab issue list URL (e.g. `/goal --issues` or bare `/goal` when configured)
@@ -35,6 +36,16 @@ This command configures the goal workflow for this project. Ask the user the fol
    - Discover the actual connected Jira/Atlassian MCP tools at runtime, inspect their supported schemas, and use an available read-only connectivity call. Never prescribe a guessed tool name.
    - If unavailable, do NOT save `jira` yet. Guide the user to connect the Atlassian MCP server in the project-root `.mcp.json` under `mcpServers` (or with `claude mcp add --scope project`), then re-run `/init-goal`. Offer to use `prompt` or `markdown` instead for now.
    - If available, confirm Jira connectivity and proceed. At goal intake, read the full ticket and acceptance criteria into a `--source-file` JSON object with `type,title,body,reference,acceptance_criteria` before any branch mutation; a summary alone is insufficient.
+
+   **If the user selects `linear`:** before continuing, verify a Linear MCP server is connected:
+   - Discover the actual connected Linear MCP tools at runtime, inspect their schemas, and make one read-only call (e.g. list teams or fetch one issue the user names). Never prescribe a guessed tool name.
+   - If unavailable, do NOT save `linear` yet. Guide the user to add Linear's official MCP server to the project-root `.mcp.json`, then authenticate with `/mcp` (OAuth) and re-run `/init-goal`:
+     ```bash
+     claude mcp add --scope project --transport http linear-server https://mcp.linear.app/mcp
+     ```
+     Intake only reads issues, so `https://mcp.linear.app/mcp/readonly` is enough. Offer `prompt` or `markdown` for now.
+   - If available, confirm connectivity and proceed. At goal intake, MAIN reads the full issue (description, acceptance criteria/checklist, labels, relevant comments) into a `--source-file` JSON object with `type: "linear"`, `reference: "<ENG-123>"`, `title,body,acceptance_criteria` before any branch mutation; a title alone is insufficient.
+   - Tell the user that for PRs to link and move issues automatically, the Linear GitHub (or GitLab) integration must be enabled in Linear settings; branches are named `<task-type>/<ENG-123>-<slug>` and PR drafts add `Closes ENG-123`.
 
    **If the user selects `issues`:** before continuing, verify the forge CLI can read the list:
    - Ask for the issue list URL (e.g. `https://github.com/org/repo/issues` or `https://gitlab.com/group/project/-/issues`)
@@ -120,7 +131,16 @@ This command configures the goal workflow for this project. Ask the user the fol
    ```
    Limits are planning signals; do not force unsafe splits. Existing in-progress Markdown goals keep their original one-PR schema until they complete.
 
-After collecting answers for questions 1–9 (including 6b/6c when Figma is enabled), persist core config:
+10. **Claude in Chrome browser** — Let Researcher and Visual Reviewer drive the user's Chrome (rendered pages, signed-in docs, real UI screenshots at each breakpoint)?
+    - `no` — WebFetch and Playwright only (**default**); after `config set`, clear any earlier choice:
+      `jq 'del(.browser)' .claude/goal-config.json > .claude/goal-config.json.tmp && mv .claude/goal-config.json.tmp .claude/goal-config.json`
+    - `yes` — after `config set`, persist:
+      ```bash
+      jq '.browser = "chrome"' .claude/goal-config.json > .claude/goal-config.json.tmp && mv .claude/goal-config.json.tmp .claude/goal-config.json
+      ```
+    Requirements to tell the user: the Claude in Chrome extension installed and signed in with the same claude.ai account (`/login`; API-key auth keeps Chrome off). A project setting cannot turn Chrome on, so they launch with `.claude/scripts/run-claude.sh` (adds `--chrome`), `claude --chrome`, or enable it by default via `/chrome`. Workers open their own tabs, stay on the app under review or research pages, never log in or submit forms for the user, and fall back to WebFetch/Playwright when Chrome is not connected. Site access is still governed by the extension's own site permissions.
+
+After collecting answers for questions 1–10 (including 6b/6c when Figma is enabled), persist core config:
 ```bash
 .claude/scripts/goal-git.sh config set \
   <goal_source> <target_branch> <platform> <concurrency> <auto_merge> <review_mode> \
@@ -158,8 +178,8 @@ assignment/configuration diagnostics, and platform authentication. Stop on
 blockers with the suggested local command.
 
 Explain that source intake precedes branch/worktree mutations: prompt stores
-the full objective, Markdown stores draft contents, and Jira stores the full
-fetched ticket. Snapshot JSON is `{type,title,body,reference,acceptance_criteria}`.
+the full objective, Markdown stores draft contents, and Jira/Linear store the
+full fetched ticket. Snapshot JSON is `{type,title,body,reference,acceptance_criteria}`.
 MAIN commits implementation before ANALYSIS, formal verify, review, and
 visual checks; all evidence points to final committed clean HEAD. Workers
 return all milestones/tasks/findings for MAIN to record. PR commands require
@@ -168,7 +188,7 @@ single-line title ≤72 characters and a concise description (usually 100–200 
 changes only (no review or verification results); empty diff stops.
 
 Tell the user they can now run `/goal <objective>` or `/goal --issues [count]` to start a goal (when `goal_source` is `issues`, bare `/goal` uses configured URL and limit).
-If Figma was configured, remind them to launch Claude Code with secrets loaded:
+If Figma or Chrome was configured, remind them to launch Claude Code with the launcher (loads Figma secrets, adds `--chrome` when `browser` is `chrome`):
 ```bash
 .claude/scripts/run-claude.sh
 ```

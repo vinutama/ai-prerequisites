@@ -8,6 +8,9 @@ Supports **OpenCode**, **Cursor**, **Claude Code**, **Codex**, and **Qoder**. Th
 the same on every target; only the native config layout and invocation syntax
 differ.
 
+**Antigravity** (`agy` CLI and app) gets agent prerequisites only, with no goal loop: role
+agents, rules, and a skill installer for its built-in `/swarm`.
+
 ## Quickstart
 
 A target flag is required.
@@ -64,6 +67,17 @@ launch uses `models` → `harness spawn` → `harness brief` → Agent tool →
 `init.sh --claude` moves the old OpenCode-derived `commands/{goal,init-goal,init-skills}.md`
 and `agents/orchestrator.md` to recoverable `.disabled` backups and merges the hooks into
 an existing `.claude/settings.json`.
+
+Claude Code goals can come from Jira or **Linear** (`goal_source: linear`, `/goal ENG-123`):
+`/init-goal` checks a Linear MCP server (`claude mcp add --scope project --transport http
+linear-server https://mcp.linear.app/mcp`, then `/mcp` to sign in), MAIN snapshots the full
+issue before branching, the branch is `<task-type>/ENG-123-<slug>`, and `pr draft` adds
+`Closes ENG-123` so Linear's GitHub/GitLab integration links and closes the issue.
+
+Researcher and Visual Reviewer can drive **Claude in Chrome** (`mcp__claude-in-chrome__*`):
+answer `yes` to the browser question in `/init-goal` (`"browser": "chrome"`) and launch with
+`.claude/scripts/run-claude.sh`, which adds `--chrome`. Without Chrome they fall back to
+WebFetch/Playwright.
 
 `.claude/settings.json` wires `SubagentStart`/`SubagentStop` to `harness hook` (progress
 events) and `Stop` to `harness stop-check`: a guarded Stop hook that blocks ending the turn
@@ -247,6 +261,46 @@ qoder
 Qoder has a **built-in** `/goal` for session goal tracking. This scaffolding
 uses **`/goal-arch`** for Goal Architecture Loop Engineering (avoids `/goal1`
 rename conflicts).
+
+### Antigravity (agy): agents, rules and skills for `/swarm`
+```bash
+./init.sh --antigravity /path/to/your/project     # or --agy
+cd /path/to/your/project
+agy
+/agy-init-skills          # optional: role skills from addyosmani/agent-skills (+ ui-ux-pro-max)
+/swarm Add a health-check endpoint with tests
+```
+
+There is no goal workflow, harness, state or hooks: Antigravity's built-in `/swarm`
+coordinates the work. The install adds, in Antigravity's native format:
+
+| Path | Contents |
+|---|---|
+| `.agents/agents/<role>.md` | `planner`, `researcher`, `builder`, `builder-expert`, `reviewer`, `visual-reviewer` (YAML frontmatter + system prompt) |
+| `.agents/rules/agy-engineering.md` | `trigger: always_on`: engineering and safety rules, role table |
+| `.agents/rules/agy-swarm.md` | `trigger: model_decision`: how a `/swarm` coordinator plans, names (`@planner`, `@build-n`, `@verifier`, …), splits, verifies, and loops |
+| `.agents/rules/agy-delivery.md` | `trigger: model_decision`: commits, branches, PR titles/descriptions when asked |
+| `.agents/skills/agy-init-skills/` | `/agy-init-skills`: installs the role skills into `.agents/skills/` and lists them in each agent's `skills:` frontmatter |
+
+- **Roles.** Read-only roles (planner, researcher, reviewer, visual-reviewer) list only
+  `read_file`, `run_command`, `send_message` (+ `invoke_subagent` for researcher and
+  visual-reviewer, to use the built-in `research`/`browser` subagents). Builders add
+  `edit_file` and `write_file`. Only tool names from Antigravity's docs are used, because
+  an unknown name can hang a subagent. Models: `pro` for planner, builder-expert,
+  reviewer, visual-reviewer; `flash` for researcher; `inherit` for builder. Every role runs
+  commands with `commandExecutionPolicy: sandbox`. Planner and reviewer are also
+  `mainAgent: true` (`agy --agent reviewer`).
+- **Swarm.** `/swarm` workers do not load custom agents themselves, so the `agy-swarm` rule
+  tells the coordinator to brief each worker with its role file
+  (`read .agents/agents/<role>.md first`). Ask for a different verifier model in the
+  prompt if you want one (`run the verifier on a different model`).
+- **Direct use.** Outside a swarm, the main agent delegates by description,
+  `@<role>`, or `invoke_subagent`; `/agents` lists them.
+- **Shared `.agents/`.** Codex also uses `.agents/skills/`. Installing both is supported:
+  Antigravity will list Codex's goal skills too, and `./init.sh --clean --antigravity`
+  removes only Antigravity's own files (installed role skills are kept). Re-running
+  `--antigravity` keeps the `skills:` lists `/agy-init-skills` wired in.
+- After adding skills while `agy` is running, use `/skills reload`.
 
 ### Lite or full workflow (Claude Code, Cursor, Codex)
 ```bash

@@ -9,7 +9,8 @@
       "Glob(*)",
       "Grep(*)",
       "WebFetch(*)",
-      "Skill(*)"
+      "Skill(*)",
+      "mcp__claude-in-chrome__*"
     ]
   },
   "hooks": {
@@ -20,7 +21,6 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/scripts/goal-git.sh harness hook 2>/dev/null || true",
-            "async": true,
             "timeout": 10
           }
         ]

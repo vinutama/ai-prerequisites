@@ -43,7 +43,7 @@ usage() {
 Usage: goal-git.sh <command> [args]
 
 Commands:
-  start <goal> [ticket] [task_type] [--source-file JSON]  Create branch (jira: task_type/TICKET-slug)
+  start <goal> [ticket] [task_type] [--source-file JSON]  Create branch (jira/linear: task_type/TICKET-slug)
   continue [id]             Continue active goal (or switch to goal by branch/text)
   list                      List all goals with status and active marker
   stage <file>...           Stage specific files for commit
@@ -550,12 +550,12 @@ cmd_start() {
   strategy="$(markdown_pr_strategy_effective)"
   delivery_mode="single"
 
-  if [ "$goal_source" = "jira" ]; then
+  if [ "$goal_source" = "jira" ] || [ "$goal_source" = "linear" ]; then
     if [ -z "$ticket" ]; then
-      ticket="$(config_read jira_ticket)"
+      ticket="$(config_read "${goal_source}_ticket")"
     fi
     if [ -z "$ticket" ]; then
-      err "jira goal_source requires a ticket key — pass start <goal> <ticket> [task_type] or set jira_ticket via /init-goal"
+      err "$goal_source goal_source requires a ticket key — pass start <goal> <ticket> [task_type] or set ${goal_source}_ticket via /init-goal"
       exit 1
     fi
     ticket_key="$(normalize_ticket "$ticket")"
@@ -580,7 +580,7 @@ cmd_start() {
   local snapshot reference=""
   case "$goal_source" in
     markdown) reference="$(config_read goal_file)"; [ -n "$reference" ] || reference="$(config_read markdown_file)" ;;
-    jira) reference="$ticket_key" ;;
+    jira|linear) reference="$ticket_key" ;;
     prompting|prompt) goal_source=prompt ;;
     *) goal_error source "Unsupported start source: $goal_source"; return 1 ;;
   esac
@@ -1131,8 +1131,8 @@ cmd_config_set() {
   }
 
   case "$source" in
-    jira|markdown|prompt|issues) ;;
-    *) err "goal_source must be: jira, markdown, prompt, or issues"; exit 1 ;;
+    jira|linear|markdown|prompt|issues) ;;
+    *) err "goal_source must be: jira, linear, markdown, prompt, or issues"; exit 1 ;;
   esac
 
   case "$plat" in
@@ -3513,6 +3513,25 @@ cmd_harness_hook() {
   fi
   GOAL_IDX="$hook_idx"
 
+  # Show which model/effort this worker runs with. Match its confirmed reservation
+  # by agent id; at start it is usually not confirmed yet, so fall back to the
+  # unconfirmed reservations of this role when they agree on model and effort.
+  local run_task="" run_model="" run_effort="" run_label=""
+  IFS='|' read -r run_task run_model run_effort < <(jq -r --argjson idx "$hook_idx" \
+    --arg a "$agent_id" --arg role "$agent_type" '
+    (.[$idx].spawn_reservations // []) as $all
+    | ([$all[] | select($a != "" and .agent_id == $a)] | last) as $mine
+    | (if $mine != null then [$mine]
+       else [$all[] | select(.role == $role and .agent_id == null and .state == "pending")] end) as $c
+    | if ($c | length) > 0 and (($c | map([.model, .effort]) | unique | length) == 1)
+        and (($c[0].model // "") != "")
+      then [(if ($c | length) == 1 then ($c[0].task // "") else "" end), $c[0].model, ($c[0].effort // "")] | join("|")
+      else empty end
+  ' "$STATE_FILE" 2>/dev/null) || true
+  if [ -n "$run_model" ]; then
+    run_label="${run_task:+$run_task }(model $run_model · effort $run_effort)"
+  fi
+
   # A worker launched for a delivery group logs to that group, so per-group
   # progress and status see its completion. The confirmed reservation names it.
   local hook_group=""
@@ -3536,13 +3555,18 @@ cmd_harness_hook() {
 
   case "$hook_event" in
     SubagentStart)
-      harness_event "$agent_type" "started" "${agent_id:+id=$agent_id}"
-      # async Start may ignore stdout; still emit valid JSON
-      echo '{"continue":true}'
+      harness_event "$agent_type" "started" \
+        "${agent_id:+id=$agent_id}${run_model:+ model=$run_model effort=$run_effort}"
+      if [ "$AGENT_PLATFORM" = claude ] && [ -n "$run_label" ]; then
+        jq -n --arg msg "${agent_type} ${run_label} started" '{continue: true, systemMessage: $msg}'
+      else
+        echo '{"continue":true}'
+      fi
       ;;
     SubagentStop)
-      harness_event "$agent_type" "completed" "${first_line:-id=$agent_id}"
-      jq -n --arg msg "${agent_type} completed${first_line:+: $first_line}" \
+      harness_event "$agent_type" "completed" \
+        "${first_line:-id=$agent_id}${run_model:+ [model=$run_model effort=$run_effort]}"
+      jq -n --arg msg "${agent_type}${run_label:+ $run_label} completed${first_line:+: $first_line}" \
         '{continue: true, systemMessage: $msg}'
       ;;
     *)

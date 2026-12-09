@@ -27,7 +27,9 @@ removes obsolete copied workflow files.
 models <role> --complexity <LEVEL> [--require-multimodal]
 harness spawn <role> <model> <effort> [--task tN]
 harness brief <role> [--task tN]          # prints absolute brief path
-# Agent({subagent_type:"<role>", model:"<model>", description:"<role> <task>",
+# say: ▶ Spawning <role> <task|-> · model: <model> · effort: <effort> · complexity: <LEVEL>
+# Agent({subagent_type:"<role>", model:"<model>", effort:"<effort>",
+#        description:"<role> <task> <model>/<effort>",
 #        prompt:"Read and follow your brief: <path>"})
 harness spawn-confirm <reservation-id> <agentId from the Agent tool result>
 # on failure:
@@ -37,8 +39,9 @@ models <role> --complexity <LEVEL> --next <failed-model> [...]
 harness spawn-finish <agent-id> completed|failed --closed
 ```
 
-Models are Claude aliases (`sonnet|opus|haiku`) or `inherit`; efforts are recorded
-for audit. If the Agent tool is unavailable, save a capability blocker and resume
+Models are Claude aliases (`sonnet|opus|haiku`) or `inherit` (omit `model`); the
+reserved effort is passed as the Agent `effort` (`minimal` → `low`) and shown in the
+description, the announce line, and the hook messages. If the Agent tool is unavailable, save a capability blocker and resume
 with `/goal --continue` — never implement in MAIN. If the phase is wrong, spawn
 auto-advances when legal; otherwise the error names `harness phase <EXPECTED>`.
 One targeted launch retry only.

@@ -283,6 +283,7 @@ cmd_pr_draft() {
   refs=$(jq -r --argjson idx "$GOAL_IDX" '
     if .[$idx].issue.number then "Closes #\(.[$idx].issue.number)"
     elif .[$idx].source.type == "jira" then "Jira: \(.[$idx].source.reference // "")"
+    elif .[$idx].source.type == "linear" then "Closes \(.[$idx].source.reference // "")"
     elif .[$idx].source.type == "markdown" then "Markdown: \(.[$idx].source.reference // "")"
     else "" end
   ' "$STATE_FILE")

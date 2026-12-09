@@ -18,7 +18,7 @@ ALL_AGENTS=(opencode cursor claude codex qoder)
 
 usage() {
   cat <<EOF
-Usage: init.sh --opencode|--cursor|--claude|--codex|--qoder|--all [--lite|--full] [--clean] <target-project-path>
+Usage: init.sh --opencode|--cursor|--claude|--codex|--qoder|--antigravity|--all [--lite|--full] [--clean] <target-project-path>
        init.sh --reset --cursor|--codex|--claude [--lite|--full] [--force] <target-project-path>
 
 Scaffold Goal Architecture Loop Engineering into an existing project.
@@ -29,7 +29,11 @@ A target flag is required.
   --claude     Claude Code (.claude/ incl. skills + CLAUDE.md). Invoke /goal
   --codex      Codex     (.codex/ + .agents/skills/ + AGENTS.md). Invoke \$goal
   --qoder      Qoder     (.qoder/ + AGENTS.md). Invoke /goal-arch
-  --all        All five targets
+  --all        All five goal-loop targets (not --antigravity)
+
+  --antigravity  Antigravity / agy CLI (alias --agy). No goal workflow: role agents
+               (.agents/agents/), rules (.agents/rules/) and /agy-init-skills for the
+               built-in /swarm. Use with --clean to remove only those files.
   --clean      Remove the selected target(s) from a project
   --reset      Fresh runtime for one platform (cursor, codex or claude), then reinstall
                its scripts. Keeps that platform's config and the other platforms.
@@ -45,6 +49,7 @@ Workflow mode (Claude, Cursor, Codex):
 Examples:
   ./init.sh --opencode /path/to/project
   ./init.sh --cursor --claude /path/to/project
+  ./init.sh --antigravity /path/to/project
   ./init.sh --claude --lite /path/to/project
   ./init.sh --all /path/to/parent
   ./init.sh --clean --cursor /path/to/project
@@ -71,6 +76,7 @@ parse_args() {
       --claude)   TARGETS+=("claude") ;;
       --codex)    TARGETS+=("codex") ;;
       --qoder)    TARGETS+=("qoder") ;;
+      --antigravity|--agy) TARGETS+=("antigravity") ;;
       --all)      TARGETS=(opencode cursor claude codex qoder) ;;
       --clean)    CLEAN_MODE=true ;;
       --reset)    RESET_MODE=true ;;
@@ -97,7 +103,7 @@ parse_args() {
   done
 
   if [ ${#TARGETS[@]} -eq 0 ]; then
-    err "Specify at least one agent: --opencode, --cursor, --claude, --codex, --qoder, or --all"
+    err "Specify at least one agent: --opencode, --cursor, --claude, --codex, --qoder, --antigravity, or --all"
     usage
   fi
 
@@ -129,7 +135,11 @@ parse_args() {
   if [ -n "$WORKFLOW_MODE" ]; then
     local t
     for t in "${TARGETS[@]}"; do
-      supports_workflow_mode "$t" || warn "--$WORKFLOW_MODE applies to cursor, claude and codex only; $t keeps its full workflow"
+      if [ "$t" = antigravity ]; then
+        warn "--$WORKFLOW_MODE does not apply to antigravity (no goal workflow)"
+      else
+        supports_workflow_mode "$t" || warn "--$WORKFLOW_MODE applies to cursor, claude and codex only; $t keeps its full workflow"
+      fi
     done
   fi
   if [ "$RESET_FORCE" = true ] && [ "$RESET_MODE" != true ]; then
@@ -151,6 +161,7 @@ agent_dir() {
     claude)   echo ".claude" ;;
     codex)    echo ".codex" ;;
     qoder)    echo ".qoder" ;;
+    antigravity) echo ".agents" ;;
   esac
 }
 
@@ -168,6 +179,7 @@ agent_run_hint() {
     claude)   echo "claude  then  /init-goal  then  /goal <objective>" ;;
     codex)    echo "codex  then  \$init-goal  then  \$goal <objective>  (CLI >= 0.138.0; init writes ~/.codex project trust)" ;;
     qoder)    echo "qoder  then  /init-goal  then  /goal-arch <objective>" ;;
+    antigravity) echo "agy  then  /agy-init-skills  then  /swarm <task>  (or @planner / @reviewer …)" ;;
   esac
 }
 
@@ -349,6 +361,75 @@ install_target() {
       log "Removed qa_mode from $dir/goal-config.json"
     fi
   fi
+}
+
+# --- Antigravity (agy): role agents, rules and skills only; no goal workflow ---
+
+ANTIGRAVITY_ROLES=(planner researcher builder builder-expert reviewer visual-reviewer)
+ANTIGRAVITY_RULES=(agy-engineering agy-swarm agy-delivery)
+ANTIGRAVITY_SKILLS=(agy-init-skills)
+
+# .agents/ is shared with Codex (.agents/skills/), so install and remove file by
+# file and never treat the folder itself as Antigravity's.
+install_antigravity() {
+  local dest="$1" src="$TEMPLATES_DIR/antigravity/.agents" item
+  [ -d "$src" ] || { err "Template tree missing: $src"; exit 1; }
+  log "Installing antigravity into: $dest"
+  mkdir -p "$dest/.agents/agents" "$dest/.agents/rules" "$dest/.agents/skills"
+  for item in "${ANTIGRAVITY_ROLES[@]}"; do
+    # Keep the skills: list a previous /agy-init-skills wired in.
+    local target="$dest/.agents/agents/$item.md"
+    if [ -f "$target" ] && command -v python3 >/dev/null 2>&1; then
+      python3 -c '
+import re, sys
+old, new = (open(p, encoding="utf-8").read() for p in sys.argv[1:3])
+front = re.match(r"^---\n.*?\n---\n", old, re.S)
+wired = front and re.search(r"^skills:\n(?:  - .*\n)*", front.group(0), re.M)
+if wired:
+    end = new.index("\n---\n", 4) + 1
+    new = new[:end] + wired.group(0) + new[end:]
+open(sys.argv[1], "w", encoding="utf-8").write(new)
+' "$target" "$src/agents/$item.md"
+    else
+      cp "$src/agents/$item.md" "$target"
+    fi
+  done
+  for item in "${ANTIGRAVITY_RULES[@]}"; do
+    cp "$src/rules/$item.md" "$dest/.agents/rules/$item.md"
+  done
+  for item in "${ANTIGRAVITY_SKILLS[@]}"; do
+    rm -rf "${dest:?}/.agents/skills/$item"
+    cp -R "$src/skills/$item" "$dest/.agents/skills/$item"
+    find "$dest/.agents/skills/$item" -name '*.sh' -exec chmod +x {} +
+  done
+  if [ -d "$dest/.agents/workflows" ]; then
+    warn "Legacy .agents/workflows/ found; Antigravity skills take precedence over same-named workflows"
+  fi
+  if [ -d "$dest/.codex" ]; then
+    warn "Codex is installed too: both read .agents/skills/, so Antigravity will also list Codex's goal skills"
+  fi
+}
+
+clean_antigravity() {
+  local dest="$1" item
+  for item in "${ANTIGRAVITY_ROLES[@]}"; do
+    if [ -f "$dest/.agents/agents/$item.md" ]; then
+      rm -f "$dest/.agents/agents/$item.md"; log "Removed .agents/agents/$item.md"
+    fi
+  done
+  for item in "${ANTIGRAVITY_RULES[@]}"; do
+    if [ -f "$dest/.agents/rules/$item.md" ]; then
+      rm -f "$dest/.agents/rules/$item.md"; log "Removed .agents/rules/$item.md"
+    fi
+  done
+  for item in "${ANTIGRAVITY_SKILLS[@]}"; do
+    if [ -d "$dest/.agents/skills/$item" ]; then
+      rm -rf "${dest:?}/.agents/skills/$item"; log "Removed .agents/skills/$item/"
+    fi
+  done
+  rmdir "$dest/.agents/agents" "$dest/.agents/rules" 2>/dev/null || true
+  rmdir "$dest/.agents/skills" "$dest/.agents" 2>/dev/null || true
+  log "Kept skills installed by /agy-init-skills (remove .agents/skills/<name>/ by hand if unwanted)"
 }
 
 # The OpenCode-derived Claude template shipped commands/{goal,init-goal,init-skills}.md
@@ -991,6 +1072,12 @@ gitignore_entries_for() {
       echo ".qoder/"
       echo "AGENTS.md"
       ;;
+    antigravity)
+      echo ".agents/agents/"
+      echo ".agents/rules/agy-*.md"
+      echo ".agents/skills/agy-init-skills/"
+      return
+      ;;
   esac
   echo ".worktrees/"
   echo ".goal-review/"
@@ -1054,6 +1141,10 @@ cmd_clean() {
 
   local name dir
   for name in "$@"; do
+    if [ "$name" = antigravity ]; then
+      clean_antigravity "$dest"
+      continue
+    fi
     dir="$(agent_dir "$name")"
     if [ -d "$dest/$dir" ]; then
       rm -rf "$dest/$dir"
@@ -1141,7 +1232,7 @@ auto_detect_and_cleanup() {
     if [ -d "$dir.git" ]; then
       repo="$(basename "$dir")"
       git_repos+=("$repo")
-      for marker in .opencode .cursor .claude .codex .qoder; do
+      for marker in .opencode .cursor .claude .codex .qoder .agents/agents; do
         if [ -d "$dir$marker" ]; then
           existing+=("$repo/$marker")
         fi
@@ -1253,6 +1344,14 @@ print_tree() {
       echo "    ├── settings.json   (agent model overrides + Figma MCP)"
       echo "    └── goal-models.json"
       ;;
+    antigravity)
+      echo "└── .agents/            (Antigravity; shared with Codex skills)"
+      echo "    ├── agents/         (planner, researcher, builder, builder-expert, reviewer,"
+      echo "    │                    visual-reviewer; gitignored)"
+      echo "    ├── rules/          (agy-engineering always_on, agy-swarm + agy-delivery"
+      echo "    │                    model_decision; gitignored)"
+      echo "    └── skills/agy-init-skills/  (/agy-init-skills role skill installer; gitignored)"
+      ;;
   esac
   echo ""
   log "Next: $(agent_run_hint "$name")"
@@ -1285,6 +1384,10 @@ auto_detect_and_cleanup "$TARGET"
 
 local_name=""
 for local_name in "${TARGETS[@]}"; do
+  if [ "$local_name" = antigravity ]; then
+    install_antigravity "$TARGET"
+    continue
+  fi
   install_target "$local_name" "$TARGET"
   if [ "$local_name" = "cursor" ]; then
     disable_legacy_cursor_orchestrator "$TARGET"
@@ -1306,8 +1409,17 @@ for local_name in "${TARGETS[@]}"; do
 done
 
 log "Setup complete."
+goal_loop_installed=false
+for local_name in "${TARGETS[@]}"; do
+  [ "$local_name" = antigravity ] || goal_loop_installed=true
+done
+if [ "$goal_loop_installed" = false ]; then
+  log "Antigravity: run /agy-init-skills for role skills, then /swarm <task>; workers follow .agents/agents/<role>.md via the agy-swarm rule."
+  exit 0
+fi
 log "Use '/goal --list' (or '\$goal --list' on Codex) to see all goals. Resume with --continue."
 log "Codex: \$goal --status / harness progress for live milestones; trust project hooks with /hooks on first run and after hooks change (the Stop hook keeps \$goal going until harness done)."
 log "Cursor: /goal runs in the main session; trust the workspace so .cursor/hooks.json runs (the stop hook keeps it going until harness done)."
 log "Claude Code: approve the project hooks on first launch; /goal runs in the main session (the Stop hook keeps it going until harness done)."
 log "Optionally run /init-skills (or \$init-skills) to install role-matched skills from addyosmani/agent-skills (Claude, Codex, Cursor)."
+log "Antigravity: run /agy-init-skills for role skills, then /swarm <task>; workers follow .agents/agents/<role>.md via the agy-swarm rule."

@@ -15,7 +15,9 @@ Skills: `/goal`, `/goal --list|--status|--continue|--issues`, `/create-issues`,
 
 Source intake before branch/worktree mutations. Persist
 `{type,title,body,reference,acceptance_criteria}` then
-`start … --source-file`. Issues: `issues list` then
+`start … --source-file`. Jira and Linear (`goal_source: linear`, e.g. `/goal ENG-123`)
+fetch the full ticket through MCP tools discovered at runtime; their branches are
+`<task-type>/<KEY>-<slug>`, and Linear PR drafts add `Closes <KEY>`. Issues: `issues list` then
 `issues start <n> --url <url> [--worktree]`.
 
 ## Helper
@@ -35,11 +37,17 @@ and return milestones for MAIN to record. Workers never write harness/review sta
 ## Launch
 
 ```text
-models → harness spawn → harness brief → Agent({
-  subagent_type: "<role>", model: "<alias>", description: "<role> <task>",
+models → harness spawn → harness brief → "▶ Spawning <role> <task> · model: <alias> · effort: <effort>"
+→ Agent({
+  subagent_type: "<role>", model: "<alias>", effort: "<effort>",
+  description: "<role> <task> <alias>/<effort>",
   prompt: "Read and follow your brief: <abs path>"
 }) → spawn-confirm <reservation> <agentId> → (Agent returns) → spawn-finish --closed
 ```
+
+Every launch is visible: MAIN announces model/effort before the call, the Agent
+description carries `<alias>/<effort>`, and the SubagentStart/Stop hooks print
+`<role> <task> (model … · effort …) started|completed`.
 
 Agents run in the background: after `spawn-confirm`, never poll (sleep loops,
 `harness progress`). End the turn or do independent work; the completion
@@ -49,6 +57,15 @@ Missing Agent capability is a saved blocker — never implement in MAIN.
 Never fall back to web/browser/raw `gh`/`glab` for forge ops. `issues list` only.
 Roles with read-only duties (Planner, Researcher, Reviewer, Visual Reviewer) have
 no Write/Edit tools; Builders do. Permissions come from `.claude/settings.json`.
+
+## Browser (Claude in Chrome)
+
+Researcher and Visual Reviewer list `mcp__claude-in-chrome__*` tools. They work only
+when the session runs with Chrome on: `"browser": "chrome"` in `goal-config.json` plus
+`.claude/scripts/run-claude.sh` (adds `--chrome`), `claude --chrome`, or `/chrome`.
+Without it, workers fall back to WebFetch/Playwright and report the gap; it is never
+a blocker. Workers use their own tabs, never log in or submit forms for the user, and
+never use forge or tracker web UIs.
 
 ## Hooks
 

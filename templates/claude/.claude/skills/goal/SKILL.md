@@ -77,35 +77,68 @@ Parse the arguments above before mutations.
 1. Capture full source JSON `{type,title,body,reference,acceptance_criteria}`.
 2. Prompt: body = full objective. Markdown: body = file contents; path = reference.
 3. Jira: discover Atlassian MCP tools at runtime; fetch full ticket; stop if missing access.
-4. Persist: `GOAL_SOURCE_OVERRIDE=<source> "$GOAL_GIT" start <title> [ticket] [task-type] --source-file <snapshot.json>`
+4. Linear: discover Linear MCP tools at runtime (never guess a tool name); fetch the full
+   issue by identifier (`ENG-123`) or URL: title, description, acceptance criteria /
+   checklist, labels, and relevant comments or sub-issues. `type` = `linear`,
+   `reference` = the identifier; title alone is insufficient. Stop with a saved blocker
+   if the Linear MCP is missing or unauthenticated (`/mcp` to sign in).
+   Task type: `bug` for Bug-labelled issues, else `feat` unless the issue says otherwise.
+5. Persist: `GOAL_SOURCE_OVERRIDE=<source> "$GOAL_GIT" start <title> [ticket] [task-type] --source-file <snapshot.json>`
+
+Jira/Linear branches are `<task-type>/<KEY>-<slug>`; for Linear, `pr draft` adds
+`Closes <KEY>` under References. Keep both: Linear's GitHub/GitLab integration links
+the PR from the branch name and moves the issue through its workflow on merge.
 
 Then follow [execution](references/execution.md). For Markdown multi-PR also read
 [delivery-groups](references/delivery-groups.md).
 
 ## Worker launch (exact recipe)
 
-1. `models <role> --complexity <LEVEL> [--require-multimodal]` (prints model alias + effort)
+1. `models <role> --complexity <LEVEL> [--require-multimodal]` → `<model>\t<effort>\t<fallbacks>`
 2. `harness spawn <role> <model> <effort> [--task tN]` → reservation id
-   (`<model>` is `sonnet`, `opus`, `haiku` or `inherit`; effort is recorded for audit —
-   a Claude subagent has no per-launch effort setting)
+   (`<model>` is `sonnet`, `opus`, `haiku` or `inherit`)
 3. `harness brief <role> [--task tN]` → absolute brief path
-4. Launch with the Agent tool (independent tasks: several Agent calls in one message):
+4. Announce every launch to the user in your reply text, one line per worker, right
+   before the Agent call (never skip it, also for retries and fallbacks):
+
+   `▶ Spawning <role> <task|-> · model: <model> · effort: <effort> · complexity: <LEVEL>`
+
+5. Launch with the Agent tool (independent tasks: several Agent calls in one message):
 
 ```text
 Agent({
   subagent_type: "<role>",          // planner|researcher|builder|builder-expert|reviewer|visual-reviewer
-  model: "<model>",                 // the alias reserved in step 2
-  description: "<role> <task>",
+  model: "<model>",                 // the alias reserved in step 2; omit when it is inherit
+  effort: "<effort>",               // the effort reserved in step 2 (minimal -> low)
+  description: "<role> <task> <model>/<effort>",   // e.g. "builder t1 opus/high"
   prompt: "Read and follow your brief: <absolute-brief-path>"
 })
 ```
 
-Never put backticks or multi-line text in `prompt`. One retry only after reading
-the error. Confirm with `harness spawn-confirm <reservation> <agentId>` using the
+The `model/effort` suffix in `description` is what the agent panel and task list show,
+so keep it exactly. `effort` is the routed reasoning effort: this skill asks for it
+explicitly on every launch. If the Agent tool rejects `effort` (older Claude Code),
+relaunch once without it and say so in the announce line (`effort: <effort> (not
+applied)`). Never put backticks or multi-line text in `prompt`. One retry only after
+reading the error. Confirm with `harness spawn-confirm <reservation> <agentId>` using the
 `agentId` in the Agent tool result. On failure:
 `harness spawn-fail <reservation> <category> <reason>`. When the Agent call
 returns, record its result and run `harness spawn-finish <agentId> completed|failed --closed`.
-`SubagentStart`/`SubagentStop` hooks add started/completed events automatically.
+`SubagentStart`/`SubagentStop` hooks add started/completed events automatically and
+show `<role> <task> (model <model> · effort <effort>) started|completed` to the user.
+When a worker returns, start your summary of it with the same `<role> <task>
+(<model>/<effort>)` label.
+
+### Browser (Claude in Chrome)
+
+When `.claude/goal-config.json` has `"browser": "chrome"`, Researcher and Visual
+Reviewer may drive Chrome through `mcp__claude-in-chrome__*`. Before launching
+either, check that those tools are available in this session. If they are missing,
+tell the user once to run `/chrome` (or relaunch with `.claude/scripts/run-claude.sh`)
+and keep going: workers fall back to WebFetch/Playwright and report it. Missing Chrome
+is not a blocker. When the app URL is known (running dev server or preview), append it
+to the single-line Agent prompt: `Read and follow your brief: <path>. App URL: <url>`.
+MAIN never browses forge or tracker UIs.
 
 Workers use the root `GOAL_GIT`. Worktrees install shared `.git/info/exclude`
 rules; do not copy `.claude` into worktrees. Refresh with `worktree sync <path>`

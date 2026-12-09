@@ -162,6 +162,28 @@ else
   jq -e '[.[0].delivery_groups[0].harness.events[] | select(.agent == "builder") | .event] == ["completed"]' "$STATE" >/dev/null \
     || die "group worker completion must be recorded on its delivery group"
   pass "harness hook attributes a group worker's events to its delivery group"
+
+  # Start/stop messages name the worker's model and effort from its reservation.
+  fresh
+  mutate '.[0].spawn_reservations = [{id:"r1",state:"pending",agent_id:null,role:"builder",task:"t1",model:"opus",effort:"high"}]'
+  start_out="$(echo '{"hook_event_name":"SubagentStart","agent_type":"builder","agent_id":"agent-7"}' | "$G" harness hook)"
+  if [ "$AGENT" = claude ]; then
+    printf '%s' "$start_out" | jq -e '.systemMessage == "builder t1 (model opus · effort high) started"' >/dev/null \
+      || die "claude SubagentStart must show model/effort: $start_out"
+  else
+    printf '%s' "$start_out" | jq -e '.continue == true and (has("systemMessage") | not)' >/dev/null || die "non-claude start stays silent"
+  fi
+  jq -e '[.[0].harness.events[] | select(.event == "started") | .detail] == ["id=agent-7 model=opus effort=high"]' "$STATE" >/dev/null \
+    || die "start event records model/effort"
+  mutate '.[0].spawn_reservations[0] |= (.state = "confirmed" | .agent_id = "agent-7")'
+  echo '{"hook_event_name":"SubagentStop","agent_type":"builder","agent_id":"agent-7","last_assistant_message":"done"}' | "$G" harness hook \
+    | jq -e '.systemMessage | startswith("builder t1 (model opus · effort high) completed: done")' >/dev/null || die "stop message shows model/effort"
+  fresh
+  mutate '.[0].spawn_reservations = [{id:"r1",state:"pending",agent_id:null,role:"builder",task:"t1",model:"opus",effort:"high"},
+    {id:"r2",state:"pending",agent_id:null,role:"builder",task:"t2",model:"sonnet",effort:"low"}]'
+  echo '{"hook_event_name":"SubagentStart","agent_type":"builder","agent_id":"agent-8"}' | "$G" harness hook \
+    | jq -e '(.systemMessage // "") | test("model") | not' >/dev/null || die "ambiguous parallel launches must not guess a model"
+  pass "harness hook shows the worker's model and effort"
 fi
 
 # --- a live background worker lets MAIN end its turn instead of polling ---------------------------------
