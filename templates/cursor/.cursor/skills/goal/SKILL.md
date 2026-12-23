@@ -70,6 +70,7 @@ Parse text after `/goal` before mutations.
 | `--status` | `harness progress` + `harness status` then return |
 | `--continue [id] [instruction]` | `continue`; restore selectors; reuse branches/PRs |
 | `--issues [url] [count]` | see [issue-queue](references/issue-queue.md) (`issues plan begin` before branches when 2+) |
+| `parallel [source] [count \| task ids] [--mark]` | several Jira, Linear or Markdown tasks at once, one worktree and PR each: [parallel-tasks](references/parallel-tasks.md) |
 | new goal | resolve `--source` / config; snapshot source; see below |
 
 ### Source intake (before any branch/worktree)

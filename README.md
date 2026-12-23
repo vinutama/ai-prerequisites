@@ -123,7 +123,7 @@ internal implementation boundaries; agents do not invoke them directly.
 | `goal-evidence.sh` | Committed-SHA evidence invalidation, confirmed worker evidence and review verdict guards |
 | `goal-delivery.sh` | Clean committed HEAD, nonempty diff, PR metadata/identity and current-SHA delivery/gate guards |
 | `forge.sh` | Installed CLI capability probes, explicit forge identity, structured diagnostics and PR/MR reconciliation |
-| `delivery-groups.sh` | Markdown group planning validation, dependencies and per-group lifecycle |
+| `delivery-groups.sh` | Group planning validation (Markdown plans and parallel tasks), dependencies and per-group lifecycle |
 
 Helpers capability-probe installed CLI help/version and use supported flags.
 Operational failures use structured diagnostics and `doctor --json`; do not
@@ -373,6 +373,7 @@ those targets.
 | `/init-skills` or `$init-skills` | Optional: install role-matched skills from addyosmani/agent-skills (Claude, Codex, Cursor) |
 | `/goal <objective>` or `$goal <objective>` | Start a new goal. Use `--source <type>` to override goal_source per invocation |
 | `/goal --issues [url] [count]` or `$goal --issues [url] [count]` | Fetch open issues from a list URL and drive each to its own PR |
+| `/goal parallel [source] [count or task ids]` or `$goal parallel …` | Build several Jira, Linear or Markdown tasks at once, each in its own worktree with its own PR. `--mark` only marks which tasks can run in parallel (Claude Code, Codex, Cursor) |
 | `/goal --list` or `$goal --list` | List all goals |
 | `/goal --continue [id] [instruction]` | Resume a goal; optional new instruction for this pass |
 | `/create-issues <path.md>` or `$create-issues <path.md>` | Create GitHub/GitLab issues from a markdown epic (one task checkbox under `### Tasks` per issue). OpenCode/Cursor/Claude Code: `/create-issues`. Codex: `$create-issues`. |
@@ -520,7 +521,31 @@ Markdown goals default to **multi-PR delivery** (`markdown_pr_strategy=auto`):
 the planner emits `delivery_groups`, and each group gets its own
 `<task-type>/<group-id>-<slug>` branch, isolated worktree, harness, and PR/MR.
 There is no final `goal/` aggregation PR. Use `single` to keep the legacy
-one-PR Markdown behavior. Jira, issue-queue, and prompt goals are unchanged.
+one-PR Markdown behavior. Single Jira, issue-queue, and prompt goals are unchanged.
+
+### Parallel tasks from Jira, Linear or Markdown (Claude Code, Codex, Cursor)
+`/goal parallel` (Codex: `$goal parallel`) picks open tasks that can run together and
+builds each one in its own worktree, with its own harness and PR/MR.
+
+```
+/goal parallel                       # 2 tasks from the configured source
+/goal parallel 4                     # 4 in total, max_parallel_prs (2) at a time
+/goal parallel ENG-12 ENG-15         # exactly these
+/goal parallel --source markdown docs/plan.md
+/goal parallel --mark                # only mark the tasks, start nothing
+```
+
+Every open task gets a mark: `Parallel: yes · lane <lane>`, `Parallel: no · <reason>` or
+`Parallel: blocked · <reason>`. Tasks in different lanes may run together; tasks in the
+same lane run one after another. The mark is a line in the Linear issue or checklist, a
+sub-bullet in the Markdown plan, or a label in Jira (`parallel-<lane>`, `parallel-no`,
+`parallel-blocked`). Marks and finished tasks are written back, so the Jira or Linear MCP
+server needs write access; without it the marks are only shown.
+
+Building runs in parallel; the full verification and the merge run one task at a time.
+Branches are `<task-type>/<group-id>-<KEY>-<slug>`. A Linear PR says `Closes <KEY>`, or
+`Part of <KEY>` when the task is one checklist line of a larger issue. Single repository
+only.
 
 ### Issue-driven goals (GitHub/GitLab)
 When `goal_source` is `issues` (set via `/init-goal`), `/goal --issues` fetches
