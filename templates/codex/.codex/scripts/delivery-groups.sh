@@ -1,4 +1,4 @@
-# Delivery-group helpers for Markdown multi-PR goals.
+# Delivery-group helpers for multi-PR goals (Markdown plans, and start --parallel for Jira/Linear/Markdown).
 # Sourced from goal-git.sh. Uses PROJECT_ROOT, STATE_FILE, GOAL_IDX, WORKTREES_DIR.
 
 DELIVERY_TASK_TYPES="feat|fix|chore|refactor|docs|test|perf|build|ci"
@@ -54,7 +54,7 @@ delivery_worktree_rel() {
 
 delivery_assert_branch() {
   local branch="$1"
-  echo "$branch" | grep -qE '^(feat|fix|chore|refactor|docs|test|perf|build|ci)/g[0-9]+-[a-z0-9-]+$' \
+  echo "$branch" | grep -qE '^(feat|fix|chore|refactor|docs|test|perf|build|ci)/g[0-9]+-([A-Z][A-Z0-9_]*-[0-9]+-)?[a-z0-9-]+$' \
     || { err "Invalid delivery branch '$branch' — expected <task-type>/<group-id>-<slug>"; return 1; }
   echo "$branch" | grep -qE '^goal/' && { err "Delivery branch must not use goal/ prefix: $branch"; return 1; }
   return 0
@@ -292,8 +292,13 @@ cmd_groups_validate() {
     [ -f "$src" ] || { err "File not found: $src"; exit 1; }
     raw="$(cat "$src")"
   fi
-  local strategy
-  strategy="$(markdown_pr_strategy_effective)"
+  local strategy=""
+  # A running multi-PR goal keeps the strategy it was started with (start --parallel).
+  if [ -f "$STATE_FILE" ]; then
+    refresh_goal_idx
+    strategy="$(jq -r --argjson idx "$GOAL_IDX" '.[$idx] | select(.status == "in_progress" and .delivery_mode == "multi-pr") | .markdown_pr_strategy // empty' "$STATE_FILE" 2>/dev/null || true)"
+  fi
+  [ -n "$strategy" ] || strategy="$(markdown_pr_strategy_effective)"
   raw="$(delivery_normalize_groups_json "$raw")" || exit 1
   delivery_validate_normalized "$raw" "$strategy" || exit 1
   echo "$raw" | jq .
@@ -340,6 +345,9 @@ cmd_groups_init() {
           files: $n.files,
           acceptance_checks: $n.acceptance_checks,
           reason: $n.reason,
+          reference: ($n.reference // $old.reference // ""),
+          closes: (if $n.closes != null then $n.closes else $old.closes end),
+          source: ($n.source // $old.source),
           inseparable_reason: ($n.inseparable_reason // $old.inseparable_reason // ""),
           branch: ($old.branch // ""),
           worktree: ($old.worktree // ""),
@@ -352,8 +360,11 @@ cmd_groups_init() {
     )
   ' <<<"$raw")"
 
+  local source_type
+  source_type="$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].source.type // empty' "$STATE_FILE")"
+
   # Fill canonical type + branch names for new groups
-  groups_out="$(USER_TASK_TYPE="$user_tt" python3 -c '
+  groups_out="$(USER_TASK_TYPE="$user_tt" SOURCE_TYPE="$source_type" python3 -c '
 import json, os, re, sys
 groups = json.load(sys.stdin)
 user_tt = (os.environ.get("USER_TASK_TYPE") or "").strip().lower()
@@ -370,7 +381,18 @@ def slug(s):
     s = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
     return s[:50].rstrip("-")
 
+tracker = os.environ.get("SOURCE_TYPE") in ("jira", "linear")
+refs = [g.get("reference") for g in groups]
+
 for g in groups:
+    ref = g.get("reference") or ""
+    if tracker and ref and not re.match(r"^[A-Z][A-Z0-9_]*-[0-9]+$", ref):
+        raise SystemExit("Group %s reference must be a ticket key like ENG-123 (got %s)" % (g["id"], ref))
+    if g.get("closes") is None:
+        # A ticket shared by several groups is finished by none of them alone.
+        g["closes"] = bool(ref) and refs.count(ref) == 1
+    if g.get("source") is None:
+        g.pop("source", None)
     inferred = canon(g.get("task_type"))
     # User-supplied type overrides inference only for a single delivery unit.
     # Multi-group plans keep per-group types (feat + fix + docs in one Markdown goal).
@@ -381,7 +403,14 @@ for g in groups:
     slug_s = slug(g.get("branch_slug") or g.get("title") or g["id"])
     g["branch_slug"] = slug_s
     if not g.get("branch"):
-        g["branch"] = "%s/%s-%s" % (g["task_type"], g["id"], slug_s)
+        # Trackers link and close a ticket by the key in the branch name, so a group
+        # that only does part of a Linear issue leaves the key out.
+        key = ""
+        if tracker and ref and (g["closes"] or os.environ["SOURCE_TYPE"] == "jira"):
+            key = ref + "-"
+            if slug_s.startswith(ref.lower().replace("_", "-") + "-"):
+                slug_s = slug_s[len(ref) + 1:]
+        g["branch"] = "%s/%s-%s%s" % (g["task_type"], g["id"], key, slug_s)
     if not g.get("worktree"):
         g["worktree"] = ".worktrees/%s-%s" % (g["id"], slug_s)
     if g["branch"].startswith("goal/"):
@@ -543,6 +572,16 @@ cmd_groups_pr() {
   harness_event main group_pr_validated "$gid #$PR_RESULT_NUMBER $PR_RESULT_URL"
 }
 
+# `analyze` registers a worktree in the global gitnexus list; drop it before removal.
+# Best effort: a leftover entry never blocks a merge.
+delivery_unindex_worktree() {
+  [ -d "$1/.gitnexus" ] || return 0
+  local v
+  v="$(config_read gitnexus_version)"; v="${v:-1.6.9}"
+  (cd "$1" && goal_timeout 60 npx --yes "gitnexus@$v" clean --force) </dev/null >/dev/null 2>&1 \
+    || warn "Could not remove $1 from the gitnexus index list"
+}
+
 cmd_groups_merge() {
   require_active_goal
   require_vcs_cli
@@ -562,6 +601,7 @@ cmd_groups_merge() {
   merge_pr "$pr_number" "$pr_url" || return
 
   if [ -n "$wt_rel" ] && [ -d "$PROJECT_ROOT/$wt_rel" ]; then
+    delivery_unindex_worktree "$PROJECT_ROOT/$wt_rel"
     (
       cd "$PROJECT_ROOT"
       git worktree remove "$PROJECT_ROOT/$wt_rel" || exit 1
@@ -611,6 +651,7 @@ cmd_groups_cancel() {
   [ -n "$group" ] || { err "Unknown delivery group: $gid"; exit 1; }
   wt_rel="$(echo "$group" | jq -r '.worktree // empty')"
   if [ -n "$wt_rel" ] && [ -d "$PROJECT_ROOT/$wt_rel" ]; then
+    delivery_unindex_worktree "$PROJECT_ROOT/$wt_rel"
     (
       cd "$PROJECT_ROOT"
       git worktree remove "$PROJECT_ROOT/$wt_rel" || exit 1

@@ -121,7 +121,9 @@ pr_suggest_title() {
     *) type="feat" ;; esac
   [ "$type" = bug ] && type=fix
   raw=$(jq -r --argjson idx "$GOAL_IDX" '
-    .[$idx].pr_title // .[$idx].source.title // .[$idx].issue.title //
+    .[$idx].active_group_id as $gid
+    | (.[$idx].pr_title | select(. != "")) //
+    ((.[$idx].delivery_groups // [])[] | select(.id == $gid) | .title) // .[$idx].source.title // .[$idx].issue.title //
     (.[$idx].goal | split("\n")[0]) // "implement changes"
   ' "$STATE_FILE")
   # If already conventional, keep it (truncated).
@@ -281,7 +283,13 @@ cmd_pr_draft() {
   commits=$(git -C "$wd" log --oneline "origin/${base}..HEAD" 2>/dev/null | head -20 || true)
   stats=$(git -C "$wd" diff --stat "origin/${base}...HEAD" 2>/dev/null || true)
   refs=$(jq -r --argjson idx "$GOAL_IDX" '
-    if .[$idx].issue.number then "Closes #\(.[$idx].issue.number)"
+    .[$idx].active_group_id as $gid
+    | (((.[$idx].delivery_groups // []) | map(select(.id == $gid)) | .[0]) // {}) as $g
+    | if ($g.reference // "") != "" then
+        if .[$idx].source.type == "linear" then (if $g.closes then "Closes " else "Part of " end) + $g.reference
+        elif .[$idx].source.type == "jira" then "Jira: " + $g.reference
+        else "Markdown: " + $g.reference end
+    elif .[$idx].issue.number then "Closes #\(.[$idx].issue.number)"
     elif .[$idx].source.type == "jira" then "Jira: \(.[$idx].source.reference // "")"
     elif .[$idx].source.type == "linear" then "Closes \(.[$idx].source.reference // "")"
     elif .[$idx].source.type == "markdown" then "Markdown: \(.[$idx].source.reference // "")"

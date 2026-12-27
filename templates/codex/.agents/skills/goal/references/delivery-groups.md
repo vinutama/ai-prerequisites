@@ -1,6 +1,7 @@
 # Markdown delivery groups
 
 For Markdown `delivery_mode=multi-pr` (`auto`/`task`). Legacy single-PR keeps one PR.
+Several tracker or plan tasks at once: [parallel-tasks](parallel-tasks.md).
 
 ## Recipe
 

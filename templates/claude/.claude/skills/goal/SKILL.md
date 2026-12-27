@@ -2,8 +2,8 @@
 name: goal
 description: >-
   Run a goal in MAIN from an objective, issue queue, status request, or continuation.
-  Usage: /goal <objective> | --list | --status | --continue [id] | --issues [url] [count]
-argument-hint: "<objective> | --list | --status | --continue [id] | --issues [url] [count]"
+  Usage: /goal <objective> | parallel [source] [count | task ids] [--mark] | --list | --status | --continue [id] | --issues [url] [count]
+argument-hint: "<objective> | parallel [count | task ids] | --list | --status | --continue [id] | --issues [url] [count]"
 disable-model-invocation: true
 ---
 
@@ -70,6 +70,7 @@ Parse the arguments above before mutations.
 | `--status` | `harness progress` + `harness status` then return |
 | `--continue [id] [instruction]` | `continue`; restore selectors; `harness reap`; reuse branches/PRs |
 | `--issues [url] [count]` | see [issue-queue](references/issue-queue.md) (`issues plan begin` before branches when 2+) |
+| `parallel [source] [count \| task ids] [--mark]` | several Jira, Linear or Markdown tasks at once, one worktree and PR each: [parallel-tasks](references/parallel-tasks.md) |
 | new goal | resolve `--source` / config; snapshot source; see below |
 
 ### Source intake (before any branch/worktree)

@@ -10,7 +10,7 @@ during a run.
 
 After `init.sh --claude`, run `/init-goal`. Config: `.claude/goal-config.json`.
 Routing: `.claude/goal-models.json` (`sonnet|opus|haiku` aliases per complexity).
-Skills: `/goal`, `/goal --list|--status|--continue|--issues`, `/create-issues`,
+Skills: `/goal`, `/goal --list|--status|--continue|--issues`, `/goal parallel`, `/create-issues`,
 `/init-skills`. Roles are subagents in `.claude/agents/` (`/agents` lists them).
 
 Source intake before branch/worktree mutations. Persist

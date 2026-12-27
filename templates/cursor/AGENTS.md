@@ -9,7 +9,7 @@ MAIN never edits application source and never edits `.cursor/scripts` during a r
 After `init.sh --cursor`, run `/init-goal`. Config: `.cursor/goal-config.json`.
 Routing: `goal-models.json` (Cursor defaults to `inherit`; optional per-role
 frontmatter pins). Skills: `/goal`, `/goal --list|--status|--continue|--issues`,
-`/create-issues`.
+`/goal parallel`, `/create-issues`.
 
 Source intake before branch/worktree mutations. Persist
 `{type,title,body,reference,acceptance_criteria}` then

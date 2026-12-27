@@ -44,6 +44,8 @@ Usage: goal-git.sh <command> [args]
 
 Commands:
   start <goal> [ticket] [task_type] [--source-file JSON]  Create branch (jira/linear: task_type/TICKET-slug)
+  start <goal> --parallel --source-file JSON
+                            Several markdown/jira/linear tasks, one delivery group each (then groups init)
   continue [id]             Continue active goal (or switch to goal by branch/text)
   list                      List all goals with status and active marker
   stage <file>...           Stage specific files for commit
@@ -517,12 +519,13 @@ cmd_start() {
   local goal="${1:-}" ticket="${2:-}" task_type="${3:-}"
   [ -z "$goal" ] && { err "start requires a goal description"; exit 1; }
 
-  local source_file="" positional=0
+  local source_file="" positional=0 parallel=false
   shift || true
   ticket=""; task_type=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --source-file) [ $# -ge 2 ] || return 1; source_file="$2"; shift 2 ;;
+      --parallel) parallel=true; shift ;;
       --*) goal_error usage "Unknown start argument: $1"; return 1 ;;
       *)
         case "$positional" in
@@ -544,13 +547,25 @@ cmd_start() {
     fi
   fi
 
-  local base branch goal_source ticket_key type_slug delivery_mode strategy
+  local base branch goal_source ticket_key="" type_slug delivery_mode strategy
   base=$(detect_base)
   goal_source="${GOAL_SOURCE_OVERRIDE:-$(config_read goal_source)}"
   strategy="$(markdown_pr_strategy_effective)"
   delivery_mode="single"
 
-  if [ "$goal_source" = "jira" ] || [ "$goal_source" = "linear" ]; then
+  if [ "$parallel" = true ]; then
+    # One delivery group (branch, worktree, harness, PR) per task, for every tracker.
+    case "$goal_source" in
+      markdown|jira|linear) ;;
+      *) goal_error usage "start --parallel supports markdown, jira and linear sources (got ${goal_source:-prompt})" \
+           "Set GOAL_SOURCE_OVERRIDE to the source of the tasks; for forge issues use issues plan begin"; return 1 ;;
+    esac
+    [ -n "$source_file" ] || { goal_error usage "start --parallel requires --source-file with every picked task"; return 1; }
+    [ "$(get_repos | grep -c .)" -le 1 ] || { goal_error usage "start --parallel supports a single repository only"; return 1; }
+    strategy="task"
+    delivery_mode="multi-pr"
+    branch=""
+  elif [ "$goal_source" = "jira" ] || [ "$goal_source" = "linear" ]; then
     if [ -z "$ticket" ]; then
       ticket="$(config_read "${goal_source}_ticket")"
     fi
@@ -571,7 +586,7 @@ cmd_start() {
   log "Platform: $platform"
   log "Base: $base"
   if [ "$delivery_mode" = "multi-pr" ]; then
-    log "Markdown multi-PR: no aggregation branch (strategy=$strategy)"
+    log "Multi-PR: no aggregation branch (strategy=$strategy)"
   else
     log "Branch: $branch"
   fi
@@ -812,7 +827,7 @@ cmd_continue() {
   delivery_mode="$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].delivery_mode // "single"' "$STATE_FILE")"
   branch=$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].branch // empty' "$STATE_FILE")
   if [ "$delivery_mode" = "multi-pr" ]; then
-    log "Continuing Markdown multi-PR goal (no aggregation checkout)"
+    log "Continuing multi-PR goal (no aggregation checkout)"
     log "Goal: $(jq -r --argjson idx "$GOAL_IDX" '.[$idx].goal' "$STATE_FILE")"
     cmd_groups_list
     return 0
@@ -867,7 +882,8 @@ cmd_list() {
 cmd_analyze() {
   require_cmd npx
   require_work_goal || return 1
-  local wd gn_version gn_timeout
+  local wd gn_version gn_timeout gn_status=0 f
+  local -a gn_docs=()
   wd="$(repo_dir "${GOAL_REPO:-.}")"
   implementation_fingerprint >/dev/null || return
   # Pinned gitnexus (config gitnexus_version) instead of @latest; bounded by analyze_timeout.
@@ -876,7 +892,13 @@ cmd_analyze() {
   cd "$wd" || { err "Cannot cd into goal workdir: $wd"; exit 1; }
   log "Running gitnexus analyze (gitnexus@$gn_version, timeout ${gn_timeout}s)…"
   local -a gn_cmd=(npx --yes "gitnexus@$gn_version" analyze)
-  if ! goal_timeout "$gn_timeout" "${gn_cmd[@]}" </dev/null; then
+  # gitnexus rewrites its block in tracked docs; a dirty tree would fail verify run.
+  for f in AGENTS.md CLAUDE.md; do
+    if git ls-files --error-unmatch "$f" >/dev/null 2>&1 && git diff --quiet HEAD -- "$f"; then gn_docs+=("$f"); fi
+  done
+  goal_timeout "$gn_timeout" "${gn_cmd[@]}" </dev/null || gn_status=$?
+  if [ "${#gn_docs[@]}" -gt 0 ]; then git checkout -q HEAD -- "${gn_docs[@]}" || return; fi
+  if [ "$gn_status" -ne 0 ]; then
     if [ -f "$STATE_FILE" ] && jq -e --argjson idx "$GOAL_IDX" '.[$idx].harness' "$STATE_FILE" >/dev/null 2>&1; then
       cmd_harness_gate ANALYSIS FAIL "gitnexus analyze failed" || true
     fi
@@ -1289,7 +1311,7 @@ cmd_state_complete() {
       [.[$idx].delivery_groups[]? | select(.status != "merged" and .status != "completed" and .status != "cancelled") | .id] | join(",")
     ' "$STATE_FILE")"
     if [ -n "$incomplete" ]; then
-      err "Root Markdown goal is not complete — unfinished groups: $incomplete"
+      err "Root goal is not complete — unfinished groups: $incomplete"
       exit 1
     fi
     harness_event "main" "root_goal_completed" "all delivery groups merged/completed"
@@ -1310,7 +1332,7 @@ cmd_merge() {
   active_gid="$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].active_group_id // empty' "$STATE_FILE")"
   if [ "$delivery_mode" = "multi-pr" ]; then
     if [ -z "$active_gid" ] || [ "$active_gid" = "null" ]; then
-      err "Refusing aggregation merge for a Markdown multi-PR goal. Use: goal-git.sh groups merge <group-id>"
+      err "Refusing aggregation merge for a multi-PR goal. Use: goal-git.sh groups merge <group-id>"
       exit 1
     fi
     cmd_groups_merge "$active_gid"
@@ -1437,7 +1459,7 @@ cmd_worktree_add() {
   local delivery_mode
   delivery_mode="$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].delivery_mode // "single"' "$STATE_FILE")"
   if [ "$delivery_mode" = "multi-pr" ]; then
-    err "Markdown multi-PR goals use isolated group worktrees via: goal-git.sh groups start <group-id>"
+    err "Multi-PR goals use isolated group worktrees via: goal-git.sh groups start <group-id>"
     err "Do not create nested task worktrees or a goal/ aggregation branch."
     exit 1
   fi
@@ -1540,7 +1562,7 @@ cmd_worktree_remove() {
   local delivery_mode
   delivery_mode="$(jq -r --argjson idx "$GOAL_IDX" '.[$idx].delivery_mode // "single"' "$STATE_FILE")"
   if [ "$delivery_mode" = "multi-pr" ]; then
-    err "Markdown multi-PR worktrees are removed only after merge or explicit cancellation."
+    err "Multi-PR worktrees are removed only after merge or explicit cancellation."
     err "Use: goal-git.sh groups merge <group-id>  or  goal-git.sh groups cancel <group-id>"
     exit 1
   fi
@@ -3818,7 +3840,7 @@ cmd_harness_brief() {
     *) err "Unknown role for brief: $role"; exit 1 ;;
   esac
 
-  local ctx wd goal_id run_id issue group repo issue_repo branch base source_json task_json
+  local ctx wd goal_id run_id issue group repo issue_repo branch base source_json task_json group_json='null'
   # Temporarily apply GOAL_TASK for path resolution when provided.
   if [ -n "$task" ]; then
     GOAL_TASK="$task"
@@ -3834,6 +3856,12 @@ cmd_harness_brief() {
   branch=$(printf '%s' "$ctx" | jq -r .branch)
   base=$(printf '%s' "$ctx" | jq -r '.base_branch // empty')
   source_json=$(jq -c --argjson idx "$GOAL_IDX" '.[$idx].source // {}' "$STATE_FILE")
+  if [ -n "$group" ]; then
+    # A group with its own source snapshot must not see its siblings' tasks.
+    group_json=$(jq -c --argjson idx "$GOAL_IDX" --arg gid "$group" \
+      '((.[$idx].delivery_groups // []) | map(select(.id == $gid)) | .[0]) // null' "$STATE_FILE")
+    source_json=$(jq -cn --argjson g "$group_json" --argjson s "$source_json" '$g.source // $s')
+  fi
   task_json='null'
   if [ -n "$task" ]; then
     task_json=$(jq -c --argjson idx "$GOAL_IDX" --arg task "$task" \
@@ -3843,7 +3871,10 @@ cmd_harness_brief() {
   local briefs_dir slug out is_queue=false issues_json goal_git_path
   briefs_dir="$PROJECT_ROOT/$AGENT_CONFIG_DIR/briefs"
   mkdir -p "$briefs_dir"
-  slug="$(slugify "${goal_id}-${role}-${task:-root}")"
+  # slugify cuts at 50 characters; a goal uuid would push the role and task out.
+  slug="$(slugify "$goal_id")-$(slugify "${role}-${task:-root}")"
+  # Groups of one goal run at the same time: never share a brief path.
+  [ -z "$group" ] || slug="${slug}-${group}"
   out="$briefs_dir/${slug}.md"
   goal_git_path="$PROJECT_ROOT/$AGENT_CONFIG_DIR/scripts/goal-git.sh"
   if jq -e --argjson idx "$GOAL_IDX" '.[$idx].kind == "queue"' "$STATE_FILE" >/dev/null 2>&1; then
@@ -3884,6 +3915,13 @@ cmd_harness_brief() {
     fi
     printf -- '- Never run raw gh/glab or web search for forge operations.\n'
     printf -- '- Never edit `%s/scripts` during a run.\n\n' "$AGENT_CONFIG_DIR"
+    if [ "$group_json" != "null" ]; then
+      printf '## Your delivery group\n\n'
+      printf 'Work only on this group. Other workers build the other groups of this goal in\n'
+      printf 'their own worktrees: do not start, edit or fix their tasks.\n\n```json\n'
+      printf '%s\n' "$group_json" | jq '{id,title,task_ids,reference,files,acceptance_checks,depends_on,reason}'
+      printf '```\n\n'
+    fi
     printf '## Source\n\n```json\n'
     printf '%s\n' "$source_json" | jq .
     printf '```\n\n'

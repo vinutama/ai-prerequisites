@@ -8,7 +8,7 @@ MAIN never edits application source and never edits `.codex/scripts` during a ru
 
 After `init.sh --codex`, run `$init-goal`. Config: `.codex/goal-config.json`.
 Routing: `goal-models.json`. Skills: `$goal`, `$goal --list|--status|--continue|--issues`,
-`$create-issues`.
+`$goal parallel`, `$create-issues`.
 
 Source intake before branch/worktree mutations. Persist
 `{type,title,body,reference,acceptance_criteria}` then

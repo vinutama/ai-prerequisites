@@ -33,6 +33,14 @@ for platform in cursor claude; do
   else
     echo "PASS: $platform/create-issues.sh identical"
   fi
+  # The parallel recipe is platform neutral, so it must not drift either.
+  if ! cmp -s "$ROOT/templates/codex/.agents/skills/goal/references/parallel-tasks.md" \
+      "$ROOT/templates/$platform/$dir/skills/goal/references/parallel-tasks.md"; then
+    echo "DRIFT: parallel-tasks.md differs between Codex and $platform" >&2
+    failed=1
+  else
+    echo "PASS: $platform/parallel-tasks.md identical"
+  fi
 done
 [ -f "$CODEX/run-codex.sh" ] || { echo "FAIL: missing codex/run-codex.sh" >&2; failed=1; }
 
